@@ -1,0 +1,51 @@
+# macOS
+.DS_Store
+
+# Xcode / Swift
+DerivedData/
+build/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+.swiftpm/
+.build/
+*.swiftpm
+
+# xtool / sideload builds
+*.ipa
+*.app/
+*.dSYM/
+*.dSYM.zip
+Payload/
+
+# Signing material — never commit
+*.p12
+*.mobileprovision
+*.provisionprofile
+*.cer
+*.key
+*.pem
+
+# Node / broker
+node_modules/
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# Misc
+*.log
+.env
+.env.*
+!.env.example
+
+# Android (APK-first client)
+android/build/
+*.apk
+*.aab
+*.keystore
+signing.properties
+local.properties
+.gradle/
