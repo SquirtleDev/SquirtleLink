@@ -1,0 +1,31 @@
+# Squirtle Link broker — Cloudflare Worker + Durable Object.
+# Deploy instructions: see README.md in this folder. Not deployed yet.
+
+name = "squirtle-link-broker"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+workers_dev = true
+
+# One Durable Object class; a single named instance serializes code
+# registration, guest lookup and rate limiting.
+[[durable_objects.bindings]]
+name = "BROKER"
+class_name = "LinkBroker"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LinkBroker"]
+
+[vars]
+# Public STUN for host-reflexive candidates. Comma-separated to override.
+STUN_URLS = "stun:stun.cloudflare.com:3478,stun:stun.l.google.com:19302"
+# ALLOWED_ORIGIN = "https://example.com"  # only when browser guest ships; exact origin, never "*"
+
+# Secrets — set with `wrangler secret put <NAME>`, never commit values:
+#   IP_HASH_SALT      random string; salts hashed IPs in rate-limit records
+#   TURN_URLS         testing stopgap only (see README: mint short-lived
+#   TURN_USERNAME     TURN credentials server-side for production instead)
+#   TURN_CREDENTIAL
+
+[observability]
+enabled = true
