@@ -5,12 +5,38 @@ Separate jailbreak/local PS streaming client. Phone plays own PS5 locally
 streams by 8-digit code. Hosting itself lives on the PS5 (separate worker).
 iOS port follows via CONVERSION.md parity contract.
 
-- Package `com.squirtledev.squirtlelink`, v1.0.8 (9), name "Squirtle Link"
+- Package `com.squirtledev.squirtlelink`, v1.0.9 (10), name "Squirtle Link"
 - Build: `./build.sh` (manual aapt2 → javac → d8 → zipalign → apksigner,
   same route as SquirtleStation/android; own preserved keystore
   `squirtlelink.keystore`, password in `signing.properties` chmod 600 —
   neither is ever committed)
-- Output: `~/workspace/your_files/SquirtleLink-v1.0.8-android.apk`
+- Output: `~/workspace/your_files/SquirtleLink-v1.0.9-android.apk`
+
+## v1.0.9
+
+- Host area: bottom nav is Connect / Join / Host; Settings moved to the
+  real PS-app gear top-right on every main screen. Host screen has a
+  real PS5 probe (Check PS5), Start Hosting, guest-code display
+  (placeholder dashes — never a fake code), guest approval
+  View/Control/Deny, live-session permission/kick/end, and a Host
+  settings link. Hosting itself is an honest stub until the PS5 host
+  payload is integrated: Start Hosting probes, then says so.
+- Animations: directional PS-app tab transitions — pill/colors swap
+  instantly (pill never slides), outgoing page holds then slides away
+  and fades, incoming slides over from the travel direction, fades in
+  and settles down; back reverses direction. Settings is PS-app
+  categories (Video, Latency & Network, Controls, Audio & Voice,
+  Guest & Host, App): tap pushes the category page, floating white
+  circular back button pops. Long-press help pill unchanged.
+- Defaults = best: highest quality with best performance, quality
+  never lowered automatically (HEVC 1080p60, 50 Mbps, HDR, FSR upscale,
+  RCAS 50%, debanding; performance via FEC 30% / jitter 17 ms / pacing /
+  NACK / 120 Hz redundant input; frame generation off for latency).
+  Auto bitrate now OFF by default with a one-time migration; Best
+  Defaults preset audited against docs/DEFAULTS.md (Voice chat was
+  missing from the preset and SessionConfig — fixed).
+- Gameplay: 3-finger tap leaves gameplay to home (hint updated);
+  PS button still goes home. Holding three controls does not exit.
 
 ## v1.0.8
 

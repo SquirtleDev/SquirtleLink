@@ -4,9 +4,10 @@ Source: jailbreak-streaming deep study, 2026-12-29 (41 systems studied).
 These are the shipping defaults. Changing one needs a measured reason, not a
 vibe.
 
-**Rule: defaults max/best quality. Lag is fixed by transport, never by
-silently lowering quality.** Auto modes respect the user's floor/cap and show
-active values live. Values marked *device-prove* must be measured on the
+**Rule: defaults are highest quality with best performance, and quality is
+never lowered for performance.** Performance comes from latency/FEC/pacing/
+input transport. Auto bitrate is OFF by default; if the user turns it on it
+respects their floor/cap and shows active values live. Values marked *device-prove* must be measured on the
 user's hardware (PS5 14.42; Android/Chromebook first, iPhone 14 for iOS
 parity) before being called final. Every setting must actually work — no
 fake toggles — and mutual exclusions (HDR / framegen / upscale) are explained
@@ -27,9 +28,9 @@ Balanced WAN guest.
 | Resolution Watch guest | 1080p | Same stream; per-viewer lower only viewer choice/host cap. |
 | FPS | 60 | Capture ceiling. 30 only user pick. |
 | Bitrate local owner | 50 Mbps HEVC | ProsperoSunshine non-13.00 cap; >50 noise/test only. |
-| Bitrate WAN Control | Auto, cap 25 Mbps, floor 12 Mbps | 1080p60 HEVC quality + headroom; auto from upload test 80% cap. Never below floor without warning. |
-| Bitrate WAN Watch | Auto, cap 15 Mbps | Watch quality high, Control prioritised upload. |
-| Bitrate relayed (TURN) | Cap 12 Mbps Control / 8 Watch | Relay cost/latency triangle; label relayed. |
+| Bitrate WAN Control | Max quality (50 Mbps setting); Auto bitrate OFF by default, opt-in cap 25 / floor 12 Mbps | Quality never lowered automatically (user rule 2026-12-29); performance via FEC/pacing/input. Auto only if user enables it, never below floor without warning. |
+| Bitrate WAN Watch | Max quality; Auto OFF by default (opt-in cap 15 Mbps) | Same no-auto-lowering rule. |
+| Bitrate relayed (TURN) | Label relayed; cap 12 Mbps Control / 8 Watch only when Auto is user-enabled | Relay limits are shown, never silently applied. |
 | HDR | ON if game+console+phone chain HDR, generic-metadata label | Best picture; SDR games untouched. Off only user. |
 | Colour | Rec.2020 HDR / Rec.709 SDR, 10-bit pipe | 10-bit even SDR where encoder allows; label actual. |
 | Upscaler | MetalFX spatial iOS / FSR1 EASU Android ON when stream < display | Spatial only (temporal needs motion vectors/depth decoded video lacks); GPU ms shown *device-prove*. |

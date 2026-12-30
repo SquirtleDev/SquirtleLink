@@ -22,6 +22,13 @@ public class Settings {
 
     public Settings(Context c) {
         p = c.getSharedPreferences("squirtle_link_settings", Context.MODE_PRIVATE);
+        // v1.0.9 default change: Auto bitrate OFF (quality never
+        // lowered automatically). One-time migration so existing
+        // installs get the new best default too.
+        if (!p.contains("defaults_v109")) {
+            p.edit().putBoolean("auto_bitrate", false)
+                    .putBoolean("defaults_v109", true).apply();
+        }
     }
 
     // Generic accessors (defaults supplied by caller / getters below)
@@ -39,7 +46,7 @@ public class Settings {
     public int fps()           { return integer("fps", 60); }
     public String codec()      { return str("codec", "HEVC"); }
     public int bitrateMbps()   { return integer("bitrate", 50); }
-    public boolean autoBitrate() { return bool("auto_bitrate", true); }
+    public boolean autoBitrate() { return bool("auto_bitrate", false); } // OFF: never lower quality automatically
     public int bitrateCap()    { return integer("bitrate_cap", 25); }
     public int bitrateFloor()  { return integer("bitrate_floor", 12); }
     public boolean hdr()       { return bool("hdr", true); }
@@ -117,7 +124,7 @@ public class Settings {
         SharedPreferences.Editor e = p.edit();
         e.putString("resolution", "1080p"); e.putInt("fps", 60);
         e.putString("codec", "HEVC"); e.putInt("bitrate", 50);
-        e.putBoolean("auto_bitrate", true); e.putInt("bitrate_cap", 25);
+        e.putBoolean("auto_bitrate", false); e.putInt("bitrate_cap", 25);
         e.putInt("bitrate_floor", 12); e.putBoolean("hdr", true);
         e.putString("upscale_mode", "FSR"); e.putInt("sharpen", 50);
         e.putBoolean("debanding", true); e.putBoolean("framegen", false);
@@ -135,7 +142,8 @@ public class Settings {
         e.putBoolean("turbo", false); e.putBoolean("auto_hide_controls", true);
         e.putString("stick_curve", "Linear");
         e.putBoolean("game_audio", true); e.putInt("game_volume", 100);
-        e.putBoolean("mic", true); e.putString("voice_join", "Muted");
+        e.putBoolean("mic", true); e.putBoolean("voice_chat", true);
+        e.putString("voice_join", "Muted");
         e.putBoolean("push_to_talk", true); e.putBoolean("aec", true);
         e.putBoolean("noise_suppression", true); e.putInt("av_sync_ms", 0);
         e.putString("guest_permission", "Watch");
@@ -185,7 +193,8 @@ public class Settings {
         m.put("autoHideControls", autoHideControls());
         m.put("stickCurve", stickCurve());
         m.put("gameAudio", gameAudio()); m.put("gameVolumePct", gameVolumePct());
-        m.put("mic", mic()); m.put("voiceJoin", voiceJoin());
+        m.put("mic", mic()); m.put("voiceChat", voiceChat());
+        m.put("voiceJoin", voiceJoin());
         m.put("pushToTalk", pushToTalk()); m.put("aec", aec());
         m.put("noiseSuppression", noiseSuppression()); m.put("avSyncMs", avSyncMs());
         m.put("guestPermission", guestPermission());

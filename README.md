@@ -60,9 +60,11 @@ settings that pretend to work:
 
 ## Status
 
-v1.0.8 Android APK Chromebook-verified 2026-12-29 (real PS-app assets,
-full grouped settings with long-press help pills, plain translucent
-touch controls, discovery probe found the PS5 host). Streaming core
+v1.0.9 Android APK Chromebook-verified 2026-12-29 (Host tab/screen with
+real PS5 probe and honest host-payload stub, PS-app directional tab and
+Settings-category slide animations, Settings gear top-right with
+Connect/Join/Host bottom nav, best-quality defaults with Auto bitrate
+off, 3-finger tap leaves gameplay; PS button still goes home). Streaming core
 (pairing/session/decode/input), guest broker and PS5 host app are
 still stubs, labeled in-app. Earlier setup: repo, docs, broker scaffold. Host plan is to
 fork/extend ProsperoSunshine and prove 14.42 local HEVC/HDR 1080p60 first —

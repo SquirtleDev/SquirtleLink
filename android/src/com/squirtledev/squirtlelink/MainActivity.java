@@ -19,6 +19,7 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -87,11 +88,13 @@ public class MainActivity extends Activity {
     }
 
     // Screen state
-    int screen = 0;                 // 0 Connect, 1 Join, 2 Settings, 3 Gameplay
+    int screen = 0; // 0 Connect, 1 Join, 2 Settings, 3 Gameplay, 4 Remap, 5 Host
     String hostStatus = "Not checked yet";
     int hostState = 0;              // 0 idle, 1 searching, 2 found, 3 not found
     Streaming.HostInfo foundHost;
     boolean joinConnecting = false;
+    String hostingMessage = null; // honest host-payload status, never a fake code/guest
+    int settingsCategory = -1; // -1 Settings home, 0 Video .. 5 App
     String joinMessage = null;
     boolean keypadOpen = false;
     // Long-press help popup (in-app card, not a notification)
@@ -134,7 +137,10 @@ public class MainActivity extends Activity {
     }
 
     /** Automation/QA extras (also usable by deep links):
-     *  --ei screen N (0 Connect 1 Join 2 Settings 3 Gameplay 4 Remap)
+     *  --ei screen N (0 Connect 1 Join 2 Settings 3 Gameplay 4 Remap 5 Host)
+     *  --ei tab N (bottom-nav switch, animated like the PS app)
+     *  --ei animfreeze MS (QA: freeze tab transition at MS; -1 clears)
+     *  --ei threefinger 1 (QA: synthetic 3-finger tap on gameplay)
      *  --ei scroll N (dp, applied after layout)
      *  --es set key=value (bool/int/string, persisted like a UI change) */
     void handleIntent(Intent intent) {
@@ -163,7 +169,16 @@ public class MainActivity extends Activity {
             String[] h = LinkView.HELP.get(intent.getStringExtra("help"));
             if (h != null) view.post(() -> showHelp(h[0], h[1]));
         }
+        if (intent.hasExtra("animfreeze"))
+            view.animFreezeMs = intent.getIntExtra("animfreeze", -1);
         if (intent.hasExtra("screen")) showScreen(intent.getIntExtra("screen", 0));
+        if (intent.hasExtra("tab")) showTabScreen(intent.getIntExtra("tab", 0));
+        if (intent.hasExtra("settingscat")) {
+            settingsCategory = intent.getIntExtra("settingscat", -1);
+            showScreen(2);
+        }
+        if (intent.hasExtra("threefinger"))
+            view.postDelayed(() -> view.synthesizeThreeFingerTap(), 350);
         if (intent.hasExtra("scroll")) {
             final int dpScroll = intent.getIntExtra("scroll", 0);
             view.post(() -> { view.scrollY = dpScroll * view.u; view.invalidate(); });
@@ -186,6 +201,50 @@ public class MainActivity extends Activity {
         if (view != null) view.invalidate();
     }
 
+    static int tabIndexForScreen(int s) {
+        switch (s) {
+            case 0: return 0;
+            case 1: return 1;
+            case 5: return 2; // Host
+            case 2: case 4: return 3; // Settings / Remap
+            default: return -1;
+        }
+    }
+
+    /** Bottom-nav switch with the measured PS-app animation (Station
+     *  pass 30): pill + selected colors swap instantly at the new tab
+     *  (pill never slides); outgoing page holds, then slides away
+     *  from the travel direction and fades to blank; incoming page
+     *  fades in and settles down into place. Icon/label colors
+     *  crossfade smoothly over the same beat. */
+    void showTabScreen(int s) {
+        if (s == screen || screen == 3 || s == 3) { showScreen(s); return; }
+        int from = tabIndexForScreen(screen), to = tabIndexForScreen(s);
+        if (from < 0 || to < 0) { showScreen(s); return; }
+        view.animFromScreen = screen;
+        view.animFromScroll = view.scrollY;
+        view.animDir = to > from ? 1 : -1;
+        view.animStartMs = System.currentTimeMillis();
+        view.tabPrevIndex = from;
+        view.tabAnimStartMs = view.animStartMs;
+        showScreen(s);
+    }
+
+    /** Settings category push/pop, PS-app style: same slide/fade
+     *  transition as bottom nav, direction by push vs back. */
+    void showSettingsCategory(int cat) {
+        if (screen != 2) { settingsCategory = cat; showTabScreen(2); return; }
+        if (cat == settingsCategory) return;
+        view.animFromScreen = 2;
+        view.animFromCat = settingsCategory;
+        view.animFromScroll = view.scrollY;
+        view.animDir = cat >= 0 ? 1 : -1;
+        view.animStartMs = System.currentTimeMillis();
+        settingsCategory = cat;
+        view.scrollY = 0;
+        view.invalidate();
+    }
+
     void haptic() {
         if (!settings.haptics()) return;
         int intensity = settings.hapticsIntensity();
@@ -202,7 +261,19 @@ public class MainActivity extends Activity {
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
     }
 
-    void playMyPs5() {
+    void playMyPs5() { probeHost(1); }
+    void checkHost() { probeHost(0); }
+    void startHosting() {
+        hostingMessage = "Checking your PS5…";
+        view.invalidate();
+        probeHost(2);
+    }
+
+    /** purpose: 0 = status check, 1 = Play My PS5, 2 = Start Hosting.
+     *  Hosting itself runs on the PS5 host payload, which is not
+     *  integrated yet — Start Hosting probes for real and then says
+     *  so. It never generates a code or pretends a guest can join. */
+    void probeHost(int purpose) {
         if (hostState == 1) return;
         hostState = 1;
         hostStatus = "Searching " + settings.hostIp() + ":" + Streaming.SUNSHINE_HTTP_PORT + "…";
@@ -214,16 +285,27 @@ public class MainActivity extends Activity {
                 hostStatus = (host.name != null ? host.name : "Sunshine host")
                         + " · " + host.rttMs + " ms"
                         + (host.paired ? " · paired" : " · pairing needed");
-                // TODO: Moonlight core pairing/session start goes here.
-                // Until it lands we say so — never fake-connect.
-                Toast.makeText(this,
-                        "Host found. Stream core not integrated yet (v1.0.8 scaffold).",
-                        Toast.LENGTH_LONG).show();
+                if (purpose == 1) {
+                    // TODO: Moonlight core pairing/session start goes here.
+                    // Until it lands we say so — never fake-connect.
+                    Toast.makeText(this,
+                            "Host found. Stream core not integrated yet (v1.0.9 scaffold).",
+                            Toast.LENGTH_LONG).show();
+                } else if (purpose == 2) {
+                    hostingMessage = "PS5 found, but the Squirtle Link host "
+                            + "payload isn't integrated yet — hosting will start "
+                            + "on the console, and no code was generated. "
+                            + "Nobody can join yet.";
+                }
             } else {
                 foundHost = null;
                 hostState = 3;
                 hostStatus = "No host found at " + settings.hostIp()
                         + " — is ProsperoSunshine running?";
+                if (purpose == 2)
+                    hostingMessage = "Couldn't reach your PS5 at "
+                            + settings.hostIp() + ". Check it's on, jailbroken, "
+                            + "and the host payload is running.";
             }
             view.invalidate();
         });
@@ -266,7 +348,7 @@ public class MainActivity extends Activity {
             if (!joinConnecting) return;
             joinConnecting = false;
             joinMessage = "Couldn't reach the host. Guest broker isn't "
-                    + "integrated in v1.0.8 yet — code and permission are saved.";
+                    + "integrated in v1.0.9 yet — code and permission are saved.";
             view.invalidate();
         }, 3500);
     }
@@ -303,6 +385,19 @@ public class MainActivity extends Activity {
         float forceLStickX = Float.NaN, forceLStickY = 0;
         float forceRStickX = Float.NaN, forceRStickY = 0;
         final Map<Integer, float[]> stickBase = new HashMap<>();
+        // Bottom-nav transition state (PS-app measured, see showTabScreen)
+        int animFromScreen = -1, animDir = 1, tabPrevIndex = -1, animFromCat = -1;
+        float animFromScroll = 0;
+        long animStartMs = 0, tabAnimStartMs = 0;
+        int animFreezeMs = -1; // QA hook: freeze transition at this ms
+        static final long TAB_ANIM_MS = 420;
+        // 3-finger tap to leave gameplay (user 2026-12-29). PS button
+        // also still goes home (user choice, unchanged).
+        final Map<Integer, Long> pointerDownAt = new HashMap<>();
+        final Map<Integer, float[]> pointerStart = new HashMap<>();
+        boolean threeTapCandidate = false;
+        long threeTapStartMs = 0;
+        float threeTapMaxMove = 0;
 
         LinkView(Context c) { super(c); setBackgroundColor(BG); }
 
@@ -375,13 +470,39 @@ public class MainActivity extends Activity {
             c.drawColor(bgColor());
             if (screen == 3) { drawGameplay(c); return; }
             drawHeader(c);
-            c.save();
-            c.clipRect(0, dp(64), getWidth(), getHeight() - dp(keypadOpen ? 300 : 78));
-            c.translate(0, -scrollY);
-            float endY = screen == 0 ? drawConnect(c)
-                    : screen == 1 ? drawJoin(c)
-                    : screen == 4 ? drawRemap(c) : drawSettings(c);
-            c.restore();
+            java.util.List<Object[]> headerHits = new ArrayList<>(hits);
+            float endY;
+            long animElapsed = animFreezeMs >= 0 ? animFreezeMs
+                    : System.currentTimeMillis() - animStartMs;
+            if (animFromScreen >= 0 && animElapsed < TAB_ANIM_MS) {
+                float t = animElapsed / (float) TAB_ANIM_MS;
+                // Outgoing: holds briefly, then slides away from the
+                // travel direction and fades to blank.
+                float outT = clamp((t - 0.14f) / 0.42f, 0f, 1f);
+                float outEase = outT * outT * (3 - 2 * outT);
+                if (outT < 1f) {
+                    int incomingCat = settingsCategory;
+                    if (animFromScreen == 2) settingsCategory = animFromCat;
+                    drawContent(c, animFromScreen, animFromScroll,
+                            -animDir * dp(56) * outEase, 0,
+                            Math.round(255 * (1 - outEase)));
+                    settingsCategory = incomingCat;
+                    hits.clear(); hits.addAll(headerHits);
+                }
+                // Incoming: slides over from the travel direction,
+                // fades in and settles down into place. Forward
+                // (next tab / settings push) enters from the right;
+                // back enters from the left — direction-aware.
+                float inT = clamp((t - 0.22f) / 0.78f, 0f, 1f);
+                float inEase = 1 - (1 - inT) * (1 - inT);
+                endY = drawContent(c, screen, scrollY,
+                        animDir * dp(52) * (1 - inEase),
+                        -dp(10) * (1 - inEase), Math.round(255 * inEase));
+                if (animFreezeMs < 0) postInvalidateDelayed(16);
+            } else {
+                animFromScreen = -1;
+                endY = drawContent(c, screen, scrollY, 0, 0, 255);
+            }
             // Content coords are absolute; visible bottom sits above the
             // tab bar. +padding so the last card clears the tab bar fully
             // instead of being cut by it (v1.0.0 Hosting-card bug).
@@ -390,9 +511,42 @@ public class MainActivity extends Activity {
             if (scrollY > maxScroll) { scrollY = maxScroll; postInvalidate(); }
             if (scrollY < 0) { scrollY = 0; postInvalidate(); }
             if (keypadOpen) drawKeypad(c); else drawTabBar(c);
+            if ((screen == 2 && settingsCategory >= 0) || screen == 4)
+                drawFloatingBack(c);
             drawHelpPopup(c);
         }
         float maxScroll = 0;
+
+        float drawContent(Canvas c, int scr, float scroll,
+                            float dx, float dy, int alpha) {
+            c.save();
+            c.clipRect(0, dp(64), getWidth(),
+                    getHeight() - dp(keypadOpen ? 300 : 78));
+            c.translate(dx, dy - scroll);
+            int layer = alpha < 255 ? c.saveLayerAlpha(null, alpha) : -1;
+            float endY = scr == 0 ? drawConnect(c)
+                    : scr == 1 ? drawJoin(c)
+                    : scr == 5 ? drawHost(c)
+                    : scr == 4 ? drawRemap(c) : drawSettings(c);
+            if (layer >= 0) c.restoreToCount(layer);
+            c.restore();
+            return endY;
+        }
+
+        /** PS-app floating white circular back button, bottom-left. */
+        void drawFloatingBack(Canvas c) {
+            float cx = dp(38), cy = getHeight() - dp(78) - dp(38);
+            p.setStyle(Paint.Style.FILL); p.setColor(WHITE);
+            c.drawCircle(cx, cy, dp(24), p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2.6f));
+            p.setColor(BLACK); p.setStrokeCap(Paint.Cap.ROUND);
+            Path ch = new Path();
+            ch.moveTo(cx + dp(4), cy - dp(8)); ch.lineTo(cx - dp(5), cy);
+            ch.lineTo(cx + dp(4), cy + dp(8));
+            c.drawPath(ch, p); p.setStrokeCap(Paint.Cap.BUTT);
+            hit(new RectF(cx - dp(26), cy - dp(26), cx + dp(26), cy + dp(26)),
+                    "floating:back");
+        }
 
         void drawHeader(Canvas c) {
             float x = dp(22);
@@ -403,8 +557,14 @@ public class MainActivity extends Activity {
             }
             text(c, "Squirtle Link", x, dp(34), 19, WHITE, true, Paint.Align.LEFT);
             text(c, "Jailbreak streaming", x, dp(52), 12.5f, SUB, false, Paint.Align.LEFT);
-            // Real PS-app gear icon (icon_gear.png), no invented sun-gear.
+            // Settings lives top-right (real PS-app gear, no invented
+            // sun-gear) on every main screen; bottom nav is
+            // Connect / Join / Host only (user 2026-12-29).
             float gx = getWidth() - dp(40), gy = dp(34);
+            if (screen == 2 || screen == 4) {
+                p.setStyle(Paint.Style.FILL); p.setColor(card2Color());
+                c.drawCircle(gx, gy, dp(21), p);
+            }
             drawIcon(c, iconGear, gx, gy, 27, WHITE);
             hit(new RectF(gx - dp(24), gy - dp(24), gx + dp(24), gy + dp(24)), "tab:2");
         }
@@ -447,7 +607,7 @@ public class MainActivity extends Activity {
                 drawLogo(c, x + w - lw2 - dp(18), y + dp(14), 96, 46);
             }
             // status overlay bar
-            rrect(c, new RectF(x, y + dp(92), x + w, y + dp(156)), 0, 0xB3000000);
+            rrect(c, new RectF(x, y + dp(100), x + w, y + dp(156)), 0, 0xB3000000);
             c.restore();
             int dot = hostState == 2 ? GREEN : hostState == 1 ? 0xFFFFC24B
                     : hostState == 3 ? 0xFFFF5A5A : SUB;
@@ -459,7 +619,7 @@ public class MainActivity extends Activity {
             text(c, "Living Room PS5", x + dp(18), y + dp(141), 21, WHITE, true, Paint.Align.LEFT);
             text(c, settings.hostIp(), x + w - dp(18), y + dp(141), 13, 0xFFD6DCE4,
                     false, Paint.Align.RIGHT);
-            hit(new RectF(x + w - dp(130), y + dp(92), x + w, y + dp(156)), "edit-ip");
+            hit(new RectF(x + w - dp(130), y + dp(100), x + w, y + dp(156)), "edit-ip");
             y += dp(156 + 14);
             // Play pill
             RectF play = new RectF(x + dp(14), y, x + w - dp(14), y + dp(54));
@@ -494,13 +654,15 @@ public class MainActivity extends Activity {
             RectF host = new RectF(x, y, x + w, y + dp(104));
             rrect(c, host, 20, cardColor());
             drawIcon(c, tabPlay, x + dp(34), y + dp(36), 34, WHITE);
-            text(c, "Hosting on PS5", x + dp(64), y + dp(40), 18, WHITE, true, Paint.Align.LEFT);
-            text(c, "Start hosting from the console", x + dp(64), y + dp(62), 13.5f, SUB,
+            text(c, "Host your PS5", x + dp(64), y + dp(40), 18, WHITE, true, Paint.Align.LEFT);
+            text(c, "Guests join direct to your console", x + dp(64), y + dp(62), 13.5f, SUB,
                     false, Paint.Align.LEFT);
-            RectF pill = new RectF(x + dp(64), y + dp(72), x + dp(150), y + dp(96));
+            chevron(c, x + w - dp(26), y + dp(52));
+            RectF pill = new RectF(x + dp(64), y + dp(72), x + dp(158), y + dp(96));
             rrect(c, pill, 12, 0xFF14351F);
-            text(c, "On console", pill.centerX(), pill.centerY() + dp(4.5f), 12.5f,
+            text(c, "Open Host", pill.centerX(), pill.centerY() + dp(4.5f), 12.5f,
                     GREEN, true, Paint.Align.CENTER);
+            hit(host, "tab:5");
             y += dp(104 + 14);
             // Honest status / preview controls
             if (hostStatus != null) {
@@ -522,6 +684,140 @@ public class MainActivity extends Activity {
             ch.moveTo(cx - dp(4), cy - dp(7)); ch.lineTo(cx + dp(4), cy);
             ch.lineTo(cx - dp(4), cy + dp(7));
             c.drawPath(ch, p);
+        }
+
+
+        // ---------- Host ----------
+        /** Hosting area: status probe is real; Start Hosting, code,
+         *  guest approval and live-session controls are the real UI
+         *  for the PS5 host payload, clearly labeled until that
+         *  payload is integrated. No fake code, guest or session. */
+        float drawHost(Canvas c) {
+            titleBlock(c, "Host your PS5", "Guests join direct to your console.");
+            float x = dp(22), w = getWidth() - dp(44), y = dp(166);
+            // Status card (real probe)
+            RectF status = new RectF(x, y, x + w, y + dp(118));
+            rrect(c, status, 22, cardColor());
+            drawIcon(c, tabSocial, x + dp(38), y + dp(42), 36, WHITE);
+            text(c, "Living Room PS5", x + dp(70), y + dp(38), 19, WHITE, true,
+                    Paint.Align.LEFT);
+            int dot = hostState == 2 ? GREEN : hostState == 1 ? 0xFFFFC24B
+                    : hostState == 3 ? 0xFFFF5A5A : SUB;
+            p.setStyle(Paint.Style.FILL); p.setColor(dot);
+            c.drawCircle(x + dp(76), y + dp(58), dp(4.5f), p);
+            text(c, hostState == 2 ? "PS5 READY" : hostState == 1 ? "CHECKING…"
+                    : hostState == 3 ? "NOT FOUND" : "NOT CHECKED",
+                    x + dp(88), y + dp(63), 12, WHITE, true, Paint.Align.LEFT);
+            text(c, settings.hostIp(), x + w - dp(20), y + dp(63), 13, SUB, false,
+                    Paint.Align.RIGHT);
+            RectF check = new RectF(x + dp(20), y + dp(76), x + w - dp(20), y + dp(76 + 34));
+            rrect(c, check, 17, card2Color());
+            text(c, hostState == 1 ? "Checking…" : "Check PS5", check.centerX(),
+                    check.centerY() + dp(5.5f), 15, WHITE, true, Paint.Align.CENTER);
+            hit(check, "host-check");
+            y += dp(118 + 14);
+            // Start hosting
+            RectF start = new RectF(x, y, x + w, y + dp(54));
+            rrect(c, start, 27, WHITE);
+            text(c, "Start Hosting", start.centerX(), start.centerY() + dp(6), 17,
+                    BLACK, true, Paint.Align.CENTER);
+            hit(start, "host-start");
+            y += dp(54 + 10);
+            text(c, "Hosting runs on the PS5 itself — this phone is not a middleman.",
+                    x + dp(4), y + dp(12), 12.5f, SUB, false, Paint.Align.LEFT);
+            y += dp(34);
+            if (hostingMessage != null) {
+                RectF msg = new RectF(x, y, x + w, y + dp(74));
+                rrect(c, msg, 18, 0xFF2A2113);
+                drawWrapped(c, hostingMessage, x + dp(18), y + dp(28), w - dp(36),
+                        13.5f, 0xFFFFD9A0);
+                y += dp(74 + 14);
+            }
+            // Guest code card — placeholder dashes, never a fake code
+            RectF codeCard = new RectF(x, y, x + w, y + dp(140));
+            rrect(c, codeCard, 22, cardColor());
+            text(c, "GUEST CODE", x + dp(22), y + dp(32), 12, SUB, true, Paint.Align.LEFT);
+            text(c, "----  ----", x + w / 2, y + dp(82), 40, WHITE, true,
+                    Paint.Align.CENTER);
+            text(c, "Appears on your TV and here when hosting starts",
+                    x + w / 2, y + dp(106), 12.5f, SUB, false, Paint.Align.CENTER);
+            text(c, "Expires " + settings.codeExpiry() + " · single-use",
+                    x + w / 2, y + dp(124), 12.5f, SUB, false, Paint.Align.CENTER);
+            y += dp(140 + 14);
+            // Guest approval
+            RectF approve = new RectF(x, y, x + w, y + dp(166));
+            rrect(c, approve, 22, cardColor());
+            text(c, "Guest requests", x + dp(22), y + dp(36), 18, WHITE, true,
+                    Paint.Align.LEFT);
+            text(c, "No requests yet. When a guest enters your code,",
+                    x + dp(22), y + dp(62), 13.5f, SUB, false, Paint.Align.LEFT);
+            text(c, "approve them here or on the TV.",
+                    x + dp(22), y + dp(82), 13.5f, SUB, false, Paint.Align.LEFT);
+            String[] labels = {"View only", "Control", "Deny"};
+            float bw = (w - dp(44) - dp(20)) / 3f;
+            for (int i = 0; i < 3; i++) {
+                RectF b = new RectF(x + dp(22) + i * (bw + dp(10)), y + dp(100),
+                        x + dp(22) + i * (bw + dp(10)) + bw, y + dp(100 + 42));
+                rrect(c, b, 21, card2Color());
+                text(c, labels[i], b.centerX(), b.centerY() + dp(5.5f), 14.5f,
+                        SUB, true, Paint.Align.CENTER);
+                hit(b, "host-stub:No guest is waiting yet — approval unlocks "
+                        + "when the PS5 host payload is integrated.");
+            }
+            y += dp(166 + 14);
+            // Live session
+            RectF live = new RectF(x, y, x + w, y + dp(196));
+            rrect(c, live, 22, cardColor());
+            text(c, "Live session", x + dp(22), y + dp(36), 18, WHITE, true,
+                    Paint.Align.LEFT);
+            text(c, "Not hosting · no guests connected", x + dp(22), y + dp(62),
+                    13.5f, SUB, false, Paint.Align.LEFT);
+            text(c, "New guest permission", x + dp(22), y + dp(94), 13.5f, SUB,
+                    false, Paint.Align.LEFT);
+            boolean watch = settings.guestPermission().equals("Watch");
+            RectF wBtn = new RectF(x + dp(22), y + dp(104), x + dp(168), y + dp(104 + 38));
+            RectF cBtn = new RectF(x + dp(180), y + dp(104), x + w - dp(22), y + dp(104 + 38));
+            rrect(c, watch ? wBtn : cBtn, 19, WHITE);
+            text(c, "Watch", wBtn.centerX(), wBtn.centerY() + dp(5.5f), 15,
+                    watch ? BLACK : SUB, true, Paint.Align.CENTER);
+            text(c, "Control", cBtn.centerX(), cBtn.centerY() + dp(5.5f), 15,
+                    watch ? SUB : BLACK, true, Paint.Align.CENTER);
+            hit(wBtn, "host-perm:Watch"); hit(cBtn, "host-perm:Control");
+            RectF kick = new RectF(x + dp(22), y + dp(152), x + dp(168), y + dp(152 + 34));
+            RectF end = new RectF(x + dp(180), y + dp(152), x + w - dp(22), y + dp(152 + 34));
+            rrect(c, kick, 17, card2Color()); rrect(c, end, 17, card2Color());
+            text(c, "Kick guest", kick.centerX(), kick.centerY() + dp(5), 14, SUB,
+                    true, Paint.Align.CENTER);
+            text(c, "End hosting", end.centerX(), end.centerY() + dp(5), 14, SUB,
+                    true, Paint.Align.CENTER);
+            hit(kick, "host-stub:No guest is connected yet.");
+            hit(end, "host-stub:You're not hosting yet — End hosting unlocks "
+                    + "with the PS5 host payload.");
+            y += dp(196 + 14);
+            // How it works + settings link
+            RectF how = new RectF(x, y, x + w, y + dp(150));
+            rrect(c, how, 22, cardColor());
+            text(c, "How hosting works", x + dp(22), y + dp(36), 17, WHITE, true,
+                    Paint.Align.LEFT);
+            String[] steps = {
+                    "1  Start hosting on your PS5",
+                    "2  An 8-digit code shows on the TV",
+                    "3  Your guest enters it in Squirtle Link",
+                    "4  You approve View only or Control"};
+            for (int i = 0; i < steps.length; i++)
+                text(c, steps[i], x + dp(22), y + dp(66 + i * 24), 14, SUB, false,
+                        Paint.Align.LEFT);
+            y += dp(150 + 14);
+            RectF set = new RectF(x, y, x + w, y + dp(72));
+            rrect(c, set, 20, cardColor());
+            drawIcon(c, iconGear, x + dp(36), y + dp(36), 28, WHITE);
+            text(c, "Host settings", x + dp(64), y + dp(33), 17, WHITE, true,
+                    Paint.Align.LEFT);
+            text(c, "Permission, code expiry, queue, turn timer",
+                    x + dp(64), y + dp(55), 13, SUB, false, Paint.Align.LEFT);
+            chevron(c, x + w - dp(26), y + dp(36));
+            hit(set, "host-settings");
+            return y + dp(72 + 24);
         }
 
         // ---------- Join ----------
@@ -650,11 +946,58 @@ public class MainActivity extends Activity {
         //  {"action", label, display, action}
         //  {"info", label, display, null}
         // Every row persists to SharedPreferences + SessionConfig.
-        float drawSettings(Canvas c) {
-            titleBlock(c, "Settings", "Every streaming setting. Best defaults on.");
-            float x = dp(22), w = getWidth() - dp(44), y = dp(172);
+        static final String[] SETTINGS_CATS = {"Video", "Latency & Network",
+                "Controls", "Audio & Voice", "Guest & Host", "App"};
 
-            y = section(c, x, w, y, "VIDEO", new Object[][]{
+        float drawSettings(Canvas c) {
+            float x = dp(22), w = getWidth() - dp(44), y = dp(172);
+            if (settingsCategory < 0) {
+                titleBlock(c, "Settings", "Best defaults on. Tap a category.");
+                String[] subs = {
+                        settings.resolution() + " · " + settings.fps() + " fps · "
+                                + settings.codec() + (settings.hdr() ? " · HDR" : " · SDR")
+                                + " · " + settings.bitrateMbps() + " Mbps",
+                        "FEC " + settings.fecPct() + "% · jitter "
+                                + settings.jitterMs() + " ms · input "
+                                + settings.inputRateHz() + " Hz",
+                        settings.layout() + " · opacity " + settings.opacityPct()
+                                + "% · haptics " + settings.hapticsIntensity() + "%",
+                        (settings.gameAudio() ? "Stereo" : "Game audio off")
+                                + " · voice " + settings.voiceJoin().toLowerCase(),
+                        settings.guestPermission() + " · approve "
+                                + (settings.hostApprove() ? "on" : "off")
+                                + " · code " + settings.codeExpiry(),
+                        settings.theme() + " · notifications "
+                                + (settings.notifications() ? "on" : "off")};
+                Bitmap[] catIcons = {tabPlay, tabSearch, tabPlay,
+                        iconHeadset, tabSocial, iconGear};
+                for (int i = 0; i < SETTINGS_CATS.length; i++) {
+                    RectF row = new RectF(x, y, x + w, y + dp(76));
+                    rrect(c, row, 20, cardColor());
+                    drawIcon(c, catIcons[i], x + dp(38), y + dp(38),
+                            i == 0 || i == 2 ? 34 : 30, WHITE);
+                    text(c, SETTINGS_CATS[i], x + dp(70), y + dp(35), 18, WHITE,
+                            true, Paint.Align.LEFT);
+                    text(c, subs[i], x + dp(70), y + dp(58), 13, SUB, false,
+                            Paint.Align.LEFT);
+                    chevron(c, x + w - dp(26), y + dp(38));
+                    hit(row, "settings-cat:" + i);
+                    y += dp(76 + 12);
+                }
+                y = section(c, x, w, y + dp(6), "PRESETS", new Object[][]{
+                        {"action", "Best defaults preset", "Apply", "best-defaults"},
+                        {"action", "Reset all settings", "Reset", "reset-defaults"},
+                });
+                drawWrapped(c, "Squirtle Link v1.0.9 (10) · defaults are highest "
+                        + "quality with best performance; quality is never lowered "
+                        + "automatically. Long-press any setting for what it does.",
+                        x + dp(4), y + dp(16), w - dp(8), 12, SUB);
+                return y + dp(64);
+            }
+            titleBlock(c, SETTINGS_CATS[settingsCategory],
+                    "Long-press a setting for what it does.");
+
+            if (settingsCategory == 0) y = section(c, x, w, y, "VIDEO", new Object[][]{
                     {"value", "Resolution", settings.resolution(), "resolution", new String[]{"720p", "1080p", "1440p"}},
                     {"valueInt", "Frame rate", settings.fps() + " fps", "fps", new int[]{30, 60}},
                     {"value", "Codec", settings.codec(), "codec", new String[]{"HEVC", "H.264"}},
@@ -669,7 +1012,7 @@ public class MainActivity extends Activity {
                     {"toggle", "Frame generation", "+1 frame", "framegen", settings.frameGen()},
                     {"value", "Display fit", settings.displayFit(), "display_fit", new String[]{"Fit", "Fill", "Stretch"}},
             });
-            y = section(c, x, w, y, "LATENCY & NETWORK", new Object[][]{
+            if (settingsCategory == 1) y = section(c, x, w, y, "LATENCY & NETWORK", new Object[][]{
                     {"slider", "FEC", settings.fecPct() + "%", "fec", 0, 50, settings.fecPct()},
                     {"slider", "Jitter buffer", settings.jitterMs() + " ms", "jitter_ms", 0, 100, settings.jitterMs()},
                     {"toggle", "Packet pacing", null, "pacing", settings.pacing()},
@@ -680,7 +1023,7 @@ public class MainActivity extends Activity {
                     {"toggle", "V-Sync", null, "vsync", settings.vsync()},
                     {"value", "Frame pacing", settings.framePacing(), "frame_pacing", new String[]{"Lowest latency", "Smooth"}},
             });
-            y = section(c, x, w, y, "CONTROLS", new Object[][]{
+            if (settingsCategory == 2) y = section(c, x, w, y, "CONTROLS", new Object[][]{
                     {"value", "Touch layout", settings.layout(), "layout", new String[]{"DualSense", "Compact", "Mirrored"}},
                     {"slider", "Button opacity", settings.opacityPct() + "%", "opacity", 20, 100, settings.opacityPct()},
                     {"slider", "Control size", settings.controlSizePct() + "%", "control_size", 70, 130, settings.controlSizePct()},
@@ -696,7 +1039,7 @@ public class MainActivity extends Activity {
                     {"toggle", "Auto-hide with controller", null, "auto_hide_controls", settings.autoHideControls()},
                     {"action", "Button remapping", remapSummary(), "open-remap"},
             });
-            y = section(c, x, w, y, "AUDIO & VOICE", new Object[][]{
+            if (settingsCategory == 3) y = section(c, x, w, y, "AUDIO & VOICE", new Object[][]{
                     {"toggle", "Game audio", settings.gameAudio() ? "Stereo" : null, "game_audio", settings.gameAudio()},
                     {"slider", "Game volume", settings.gameVolumePct() + "%", "game_volume", 0, 150, settings.gameVolumePct()},
                     {"toggle", "Microphone", null, "mic", settings.mic()},
@@ -706,7 +1049,7 @@ public class MainActivity extends Activity {
                     {"toggle", "Noise suppression", null, "noise_suppression", settings.noiseSuppression()},
                     {"slider", "A/V sync offset", settings.avSyncMs() + " ms", "av_sync_ms", -200, 200, settings.avSyncMs()},
             });
-            y = section(c, x, w, y, "GUEST & HOST", new Object[][]{
+            if (settingsCategory == 4) y = section(c, x, w, y, "GUEST & HOST", new Object[][]{
                     {"value", "New guest permission", settings.guestPermission(), "guest_permission", new String[]{"Watch", "Control"}},
                     {"toggle", "Host approves every guest", null, "host_approve", settings.hostApprove()},
                     {"value", "Code expiry", settings.codeExpiry(), "code_expiry", new String[]{"5 min", "10 min", "30 min", "1 hour"}},
@@ -716,7 +1059,7 @@ public class MainActivity extends Activity {
                     {"value", "Clip ring", settings.clipRing(), "clip_ring", new String[]{"Off", "15 s", "30 s", "60 s"}},
                     {"value", "Idle kick (watch)", settings.idleKick(), "idle_kick", new String[]{"Off", "5 min", "10 min", "30 min"}},
             });
-            y = section(c, x, w, y, "APP", new Object[][]{
+            if (settingsCategory == 5) y = section(c, x, w, y, "APP", new Object[][]{
                     {"toggle", "Stats overlay", null, "stats_overlay", settings.statsOverlay()},
                     {"toggle", "Picture in picture", null, "pip", settings.pip()},
                     {"toggle", "Recording", null, "recording", settings.recording()},
@@ -727,7 +1070,7 @@ public class MainActivity extends Activity {
                     {"action", "Best defaults preset", "Apply", "best-defaults"},
                     {"action", "Reset all settings", "Reset", "reset-defaults"},
             });
-            drawWrapped(c, "Squirtle Link v1.0.8 (9) · settings save instantly and apply to the next stream. "
+            drawWrapped(c, "Squirtle Link v1.0.9 (10) · settings save instantly and apply to the next stream. "
                     + "Opacity, size, layout, deadzones, haptics, theme and stats apply in this app now; "
                     + "stream-engine values are saved into the session config for the core.",
                     x + dp(4), y + dp(16), w - dp(8), 12, SUB);
@@ -832,7 +1175,7 @@ public class MainActivity extends Activity {
             {"fps", "Frame rate", "Frames per second from the PS5. 60 is the capture ceiling — there is no 120 fps capture. Default: 60 fps."},
             {"codec", "Codec", "Video compression. HEVC looks better at the same bitrate; H.264 is the fallback. No AV1 on PS5. Default: HEVC."},
             {"bitrate", "Bitrate", "How much data the video uses. Higher is cleaner but needs more network. Default: 50 Mbps local."},
-            {"auto_bitrate", "Auto bitrate", "Adjusts guest bitrate to the connection, between your floor and cap. Default: on."},
+            {"auto_bitrate", "Auto bitrate", "Adjusts guest bitrate to the connection, between your floor and cap. Default: off — quality is never lowered automatically."},
             {"bitrate_cap", "Auto cap (guest)", "Highest bitrate auto mode may use for guests. Default: 25 Mbps."},
             {"bitrate_floor", "Auto floor (guest)", "Lowest bitrate auto mode may drop to before warning you. Default: 12 Mbps."},
             {"hdr", "HDR", "High dynamic range picture when the game and screen support it. Metadata is generic, not per-game. Default: on."},
@@ -943,24 +1286,46 @@ public class MainActivity extends Activity {
         }
 
         // ---------- Tab bar / keypad ----------
+        int lerpColor(int a, int b, float t) {
+            int r = Math.round(Color.red(a) + (Color.red(b) - Color.red(a)) * t);
+            int g = Math.round(Color.green(a) + (Color.green(b) - Color.green(a)) * t);
+            int bl = Math.round(Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t);
+            return Color.rgb(r, g, bl);
+        }
+
         void drawTabBar(Canvas c) {
             float h = dp(78), y = getHeight() - h;
             p.setStyle(Paint.Style.FILL);
             p.setColor(settings.theme().equals("PS Blue") ? 0xFF081E3D : 0xFF0A0D11);
             c.drawRect(0, y, getWidth(), getHeight(), p);
             p.setColor(LINE); c.drawRect(0, y, getWidth(), y + dp(1), p);
-            String[] labels = {"Connect", "Join", "Settings"};
-            Bitmap[] icons = {tabPlay, tabSearch, iconGear};
+            String[] labels = {"Connect", "Join", "Host"};
+            Bitmap[] icons = {tabPlay, tabSearch, tabSocial};
+            int[] screens = {0, 1, 5};
             float tw = getWidth() / 3f;
+            int selectedIdx = tabIndexForScreen(screen);
+            // Icon/label colors crossfade; the pill itself swaps
+            // instantly to the new tab and never slides (PS app).
+            float colorT = tabPrevIndex >= 0
+                    ? clamp((System.currentTimeMillis() - tabAnimStartMs) / 220f, 0f, 1f)
+                    : 1f;
+            if (colorT >= 1f) tabPrevIndex = -1;
             for (int i = 0; i < 3; i++) {
                 float cx = tw * i + tw / 2;
-                boolean selected = screen == i || (screen == 4 && i == 2);
-                if (selected)
-                    rrect(c, new RectF(cx - dp(52), y + dp(8), cx + dp(52), y + dp(62)), 18, card2Color());
-                int col = selected ? WHITE : SUB;
-                drawIcon(c, icons[i], cx, y + dp(27), i == 0 ? 34 : 27, col);
-                text(c, labels[i], cx, y + dp(57), 12, col, selected, Paint.Align.CENTER);
-                hit(new RectF(tw * i, y, tw * (i + 1), getHeight()), "tab:" + i);
+                boolean selected = i == selectedIdx;
+                if (selected) {
+                    float half = Math.min(dp(46), tw / 2 - dp(8));
+                    rrect(c, new RectF(cx - half, y + dp(8), cx + half, y + dp(62)),
+                            18, card2Color());
+                }
+                int col = selected ? lerpColor(SUB, WHITE, colorT)
+                        : i == tabPrevIndex ? lerpColor(WHITE, SUB, colorT) : SUB;
+                drawIcon(c, icons[i], cx, y + dp(27),
+                        i == 0 ? 34 : i == 2 ? 32 : 27, col);
+                text(c, labels[i], cx, y + dp(57), 12, col, selected,
+                        Paint.Align.CENTER);
+                hit(new RectF(tw * i, y, tw * (i + 1), getHeight()),
+                        "tab:" + screens[i]);
             }
         }
 
@@ -1169,7 +1534,7 @@ public class MainActivity extends Activity {
                             12.5f, WHITE, false, Paint.Align.LEFT);
             }
             // honest preview label, small, center-low (clear of sticks)
-            String label = "Not connected — preview · tap PS to exit";
+            String label = "Not connected — preview · 3-finger tap to exit";
             p.setTextSize(dp(11));
             float lw = p.measureText(label) + dp(28);
             float cx = st.centerX(), ly = st.top + st.height() * 0.70f;
@@ -1471,7 +1836,8 @@ public class MainActivity extends Activity {
                     String a = (String) hits.get(i)[1];
                     boolean inScrollArea = y >= dp(64)
                             && y < getHeight() - dp(keypadOpen ? 300 : 78);
-                    float hy = inScrollArea ? y + scrollY : y;
+                    float hy = a.startsWith("floating:") ? y
+                            : inScrollArea ? y + scrollY : y;
                     if (r.contains(x, hy)) { onAction(a); return true; }
                 }
                 return true;
@@ -1495,6 +1861,21 @@ public class MainActivity extends Activity {
             List<Ctrl> ctrls = controls();
             if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_POINTER_DOWN) {
                 float x = e.getX(idx), y = e.getY(idx);
+                pointerDownAt.put(pid, System.currentTimeMillis());
+                pointerStart.put(pid, new float[]{x, y});
+                if (e.getPointerCount() == 3) {
+                    long min = Long.MAX_VALUE, max = Long.MIN_VALUE;
+                    for (long t : pointerDownAt.values()) {
+                        min = Math.min(min, t); max = Math.max(max, t);
+                    }
+                    // Three fingers landing together = tap candidate.
+                    // A third finger joining long-held controls is not.
+                    threeTapCandidate = max - min <= 400;
+                    threeTapStartMs = System.currentTimeMillis();
+                    threeTapMaxMove = 0;
+                } else if (e.getPointerCount() > 3) {
+                    threeTapCandidate = false;
+                }
                 for (int i = ctrls.size() - 1; i >= 0; i--) {
                     Ctrl ct = ctrls.get(i);
                     if (ct.contains(x, y)) {
@@ -1508,6 +1889,14 @@ public class MainActivity extends Activity {
                     }
                 }
             } else if (act == MotionEvent.ACTION_MOVE) {
+                if (threeTapCandidate) {
+                    for (int i = 0; i < e.getPointerCount(); i++) {
+                        float[] st0 = pointerStart.get(e.getPointerId(i));
+                        if (st0 != null) threeTapMaxMove = Math.max(threeTapMaxMove,
+                                (float) Math.hypot(e.getX(i) - st0[0], e.getY(i) - st0[1]));
+                    }
+                    if (threeTapMaxMove > dp(28)) threeTapCandidate = false;
+                }
                 for (int i = 0; i < e.getPointerCount(); i++) {
                     int id = e.getPointerId(i);
                     String name = pointerBtn.get(id);
@@ -1539,6 +1928,24 @@ public class MainActivity extends Activity {
                 invalidate();
             } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_POINTER_UP
                     || act == MotionEvent.ACTION_CANCEL) {
+                // 3-finger tap: all three down together, released
+                // quickly without dragging -> leave gameplay to home.
+                // Holding 3 controls to play does not exit.
+                if (threeTapCandidate && act == MotionEvent.ACTION_UP
+                        && System.currentTimeMillis() - threeTapStartMs <= 550
+                        && threeTapMaxMove <= dp(28)) {
+                    threeTapCandidate = false;
+                    pointerDownAt.clear(); pointerStart.clear();
+                    pointerBtn.clear(); stickBase.clear(); pressed.clear();
+                    lStickX = lStickY = rStickX = rStickY = 0;
+                    lStickOverTarget = rStickOverTarget = 0;
+                    haptic();
+                    showScreen(0);
+                    return true;
+                }
+                if (act == MotionEvent.ACTION_CANCEL) threeTapCandidate = false;
+                pointerDownAt.remove(pid);
+                pointerStart.remove(pid);
                 String name = pointerBtn.remove(pid);
                 stickBase.remove(pid);
                 if (name != null) {
@@ -1562,11 +1969,81 @@ public class MainActivity extends Activity {
             return true;
         }
 
+        /** QA hook: dispatch a real 3-pointer tap through
+         *  gameplayTouch (adb input cannot do multitouch). */
+        void synthesizeThreeFingerTap() {
+            if (screen != 3) return;
+            long t0 = SystemClock.uptimeMillis();
+            float[][] pts = {{getWidth() * 0.38f, getHeight() * 0.42f},
+                    {getWidth() * 0.50f, getHeight() * 0.38f},
+                    {getWidth() * 0.62f, getHeight() * 0.42f}};
+            for (int n = 1; n <= 3; n++) {
+                MotionEvent.PointerProperties[] pp = new MotionEvent.PointerProperties[n];
+                MotionEvent.PointerCoords[] pc = new MotionEvent.PointerCoords[n];
+                for (int i = 0; i < n; i++) {
+                    pp[i] = new MotionEvent.PointerProperties();
+                    pp[i].id = i; pp[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+                    pc[i] = new MotionEvent.PointerCoords();
+                    pc[i].x = pts[i][0]; pc[i].y = pts[i][1];
+                    pc[i].pressure = 1; pc[i].size = 1;
+                }
+                int action = n == 1 ? MotionEvent.ACTION_DOWN
+                        : MotionEvent.ACTION_POINTER_DOWN
+                                | ((n - 1) << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
+                MotionEvent ev = MotionEvent.obtain(t0, t0 + n * 40, action,
+                        n, pp, pc, 0, 0, 1, 1, 0, 0, 0, 0);
+                dispatchTouchEvent(ev); ev.recycle();
+            }
+            for (int n = 3; n >= 1; n--) {
+                MotionEvent.PointerProperties[] pp = new MotionEvent.PointerProperties[n];
+                MotionEvent.PointerCoords[] pc = new MotionEvent.PointerCoords[n];
+                for (int i = 0; i < n; i++) {
+                    pp[i] = new MotionEvent.PointerProperties();
+                    pp[i].id = i; pp[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+                    pc[i] = new MotionEvent.PointerCoords();
+                    pc[i].x = pts[i][0]; pc[i].y = pts[i][1];
+                    pc[i].pressure = 1; pc[i].size = 1;
+                }
+                int action = n == 1 ? MotionEvent.ACTION_UP
+                        : MotionEvent.ACTION_POINTER_UP
+                                | ((n - 1) << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
+                MotionEvent ev = MotionEvent.obtain(t0, t0 + 160 + (3 - n) * 40,
+                        action, n, pp, pc, 0, 0, 1, 1, 0, 0, 0, 0);
+                dispatchTouchEvent(ev); ev.recycle();
+            }
+        }
+
         void onAction(String a) {
             haptic();
-            if (a.startsWith("tab:")) {
-                scrollY = 0;
-                showScreen(Integer.parseInt(a.substring(4)));
+            if (a.equals("floating:back")) {
+                if (screen == 4) { settingsCategory = 2; showScreen(2); }
+                else showSettingsCategory(-1);
+            } else if (a.startsWith("settings-cat:")) {
+                showSettingsCategory(Integer.parseInt(a.substring(13)));
+            } else if (a.equals("host-settings")) {
+                settingsCategory = 4;
+                showTabScreen(2);
+            } else if (a.startsWith("tab:")) {
+                int dest = Integer.parseInt(a.substring(4));
+                if (dest == 2 && screen == 2 && settingsCategory >= 0) {
+                    showSettingsCategory(-1);
+                    return;
+                }
+                // showScreen resets incoming scroll; outgoing scroll
+                // is captured inside showTabScreen for the transition.
+                showTabScreen(dest);
+            } else if (a.equals("host-check")) {
+                checkHost();
+            } else if (a.equals("host-start")) {
+                startHosting();
+            } else if (a.startsWith("host-perm:")) {
+                settings.put("guest_permission", a.substring(10));
+                invalidate();
+            } else if (a.startsWith("host-stub:")) {
+                hostingMessage = a.substring(10);
+                Toast.makeText(MainActivity.this, hostingMessage,
+                        Toast.LENGTH_LONG).show();
+                invalidate();
             } else if (a.equals("play")) {
                 playMyPs5();
             } else if (a.equals("edit-ip")) {
@@ -1627,7 +2104,7 @@ public class MainActivity extends Activity {
 
         boolean toggleDefault(String key) {
             switch (key) {
-                case "framegen": case "macros": case "turbo":
+                case "framegen": case "macros": case "turbo": case "auto_bitrate":
                 case "stats_overlay": case "recording":
                     return false;
                 default:

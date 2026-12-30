@@ -8,7 +8,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 SDK="$HOME/workspace/tools/android-sdk"
 BT="$SDK/build-tools/34.0.0"
 ANDROID_JAR="$SDK/platforms/android-34/android.jar"
-OUT="$HOME/workspace/your_files/SquirtleLink-v1.0.8-android.apk"
+OUT="$HOME/workspace/your_files/SquirtleLink-v1.0.9-android.apk"
 WORK=build/work
 rm -rf "$WORK"; mkdir -p "$WORK/classes" "$WORK/gen"
 
