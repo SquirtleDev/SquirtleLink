@@ -5,14 +5,14 @@ Separate jailbreak/local PS streaming client. Phone plays own PS5 locally
 streams by 8-digit code. Hosting itself lives on the PS5 (separate worker).
 iOS port follows via CONVERSION.md parity contract.
 
-- Package `com.squirtledev.squirtlelink`, v1.0.6 (7), name "Squirtle Link"
+- Package `com.squirtledev.squirtlelink`, v1.0.8 (9), name "Squirtle Link"
 - Build: `./build.sh` (manual aapt2 → javac → d8 → zipalign → apksigner,
   same route as SquirtleStation/android; own preserved keystore
   `squirtlelink.keystore`, password in `signing.properties` chmod 600 —
   neither is ever committed)
-- Output: `~/workspace/your_files/SquirtleLink-v1.0.6-android.apk`
+- Output: `~/workspace/your_files/SquirtleLink-v1.0.8-android.apk`
 
-## v1.0.6
+## v1.0.8
 
 - Little DualSense-style triangle arrows centered in each D-pad
   petal, pointing its direction. Nothing else changed.
