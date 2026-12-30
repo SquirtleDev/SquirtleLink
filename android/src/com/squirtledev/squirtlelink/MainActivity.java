@@ -55,6 +55,9 @@ public class MainActivity extends Activity {
 
     Settings settings;
     LinkView view;
+    StreamEngine engine;
+    String streamMessage = null;
+    String pairingPin = null;
     Bitmap psLogo, iconGear, iconHeadset, iconBell, tabPlay, tabSearch, tabSocial;
     final java.util.Map<String, Bitmap> scaledCache = new HashMap<>();
 
@@ -104,6 +107,30 @@ public class MainActivity extends Activity {
     final Handler helpHandler = new Handler(Looper.getMainLooper());
     Runnable helpDismiss;
 
+    // ---- PS-style in-app notification banner (own design, not
+    // default Android/iOS look): dark translucent card, PS logo,
+    // accent dot, slide-down. Guest requests carry action pills.
+    String bannerKind = null, bannerTitle = null, bannerBody = null;
+    long bannerShownAt = 0;
+    Runnable bannerDismiss;
+    void showBanner(String kind, String title, String body) {
+        if (!settings.notifications() && !kind.equals("error") && !kind.equals("pin")) return;
+        bannerKind = kind; bannerTitle = title; bannerBody = body;
+        bannerShownAt = System.currentTimeMillis();
+        if (bannerDismiss != null) helpHandler.removeCallbacks(bannerDismiss);
+        bannerDismiss = () -> { bannerKind = null; view.invalidate(); };
+        helpHandler.postDelayed(bannerDismiss,
+                kind.equals("guest") ? 30000 : kind.equals("pin") ? 180000 : 5200);
+        // System twin (custom layout) so it also lands in the shade.
+        PsNotify.show(this, title, body, kind.hashCode() & 0xFFFF);
+        view.invalidate();
+    }
+    void dismissBanner() {
+        bannerKind = null;
+        if (bannerDismiss != null) helpHandler.removeCallbacks(bannerDismiss);
+        view.invalidate();
+    }
+
     /** Bottom pill popup: translucent dark, white text, no outline.
      *  Auto-dismisses after ~3s; tap dismisses sooner. */
     void showHelp(String title, String text) {
@@ -149,8 +176,63 @@ public class MainActivity extends Activity {
             v.invalidate();
             return insets;
         });
-        setContentView(view);
+        engine = new StreamEngine(this, settings, new StreamEngine.Ui() {
+            @Override public void onState(StreamEngine.State st, String msg) {
+                streamMessage = msg;
+                if (st == StreamEngine.State.STREAMING) {
+                    dismissBanner(); // code connected: auto-close
+                    hostState = 2; hostStatus = "Streaming · " + settings.hostIp();
+                    showBanner("session", "Connected",
+                            "Streaming from your PS5 · " + settings.resolution()
+                                    + " " + settings.fps() + " fps");
+                } else if (st == StreamEngine.State.FAILED) {
+                    hostState = 3; hostStatus = msg;
+                    showBanner("error", "Squirtle Link", msg);
+                    if (screen == 3) showScreen(0);
+                }
+                view.invalidate();
+            }
+            @Override public void onPin(String pin) {
+                pairingPin = pin;
+                streamMessage = "Pairing PIN " + pin + " — enter it on your PS5";
+                view.invalidate();
+                showBanner("pin", "Pair with your PS5",
+                        "Enter PIN " + pin + " on your PS5 host "
+                                + "(ProsperoSunshine pairing / web UI)");
+            }
+            @Override public void onStats(String perf) { view.invalidate(); }
+            @Override public void onRumble(int low, int high) {
+                int amp = Math.max(low, high) * 255 / 65535;
+                if (amp > 0) {
+                    Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                    if (v != null && v.hasVibrator())
+                        v.vibrate(VibrationEffect.createOneShot(60,
+                                Math.max(1, Math.min(255, amp))));
+                }
+            }
+        });
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.addView(engine.surfaceView, new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(view, new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
         handleIntent(getIntent());
+    }
+
+    @Override public void onBackPressed() {
+        if (keypadOpen) { keypadOpen = false; view.invalidate(); return; }
+        if (helpTitle != null) { helpTitle = null; helpText = null; view.invalidate(); return; }
+        if (screen == 2 && settingsCategory >= 0) { showSettingsCategory(-1); return; }
+        if (screen == 4 || screen == 6) { settingsCategory = 2; showScreen(2); return; }
+        if (screen == 3) {
+            if (engine != null) engine.stop(false);
+            showScreen(0); return;
+        }
+        if (screen != 0) { showScreen(0); return; }
+        super.onBackPressed();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -173,7 +255,25 @@ public class MainActivity extends Activity {
             if (kv != null && kv.contains("=")) {
                 String k = kv.substring(0, kv.indexOf('=')).trim();
                 String v = kv.substring(kv.indexOf('=') + 1).trim().replace("%20", " ");
-                if (v.equals("true") || v.equals("false")) settings.put(k, Boolean.parseBoolean(v));
+                java.util.Set<String> boolKeys = new java.util.HashSet<>(java.util.Arrays.asList(
+                        "auto_bitrate","hdr","debanding","framegen","pacing","redundant_input",
+                        "nack","vsync","haptics","macros","turbo","auto_hide_controls",
+                        "group_controls","game_audio","mic","voice_chat","push_to_talk","aec",
+                        "noise_suppression","queue","system_buttons_lock","host_approve",
+                        "stats_overlay","pip","recording","clips","notifications",
+                        "keep_screen_on","join_control"));
+                java.util.Set<String> intKeys = new java.util.HashSet<>(java.util.Arrays.asList(
+                        "fps","bitrate","bitrate_cap","bitrate_floor","sharpen","fec",
+                        "jitter_ms","input_rate","opacity","control_size","deadzone_l",
+                        "deadzone_r","gyro_sens","haptics_intensity","game_volume","av_sync_ms"));
+                if (boolKeys.contains(k) && (v.equals("true") || v.equals("false")))
+                    settings.put(k, Boolean.parseBoolean(v));
+                else if (intKeys.contains(k)) {
+                    try { settings.put(k, Integer.parseInt(v)); } catch (NumberFormatException ignored) {}
+                } else if (k.matches("[a-z_]+") && !boolKeys.contains(k) && !intKeys.contains(k)
+                        && !(v.equals("true") || v.equals("false"))) {
+                    settings.put(k, v);
+                } else if (false) settings.put(k, Boolean.parseBoolean(v));
                 else {
                     try { settings.put(k, Integer.parseInt(v)); }
                     catch (NumberFormatException e) {
@@ -191,6 +291,17 @@ public class MainActivity extends Activity {
             view.forceRStickX = intent.getFloatExtra("rstickx", 0);
             view.forceRStickY = intent.getFloatExtra("rsticky", 0);
         }
+        if (intent.hasExtra("notify")) {
+            String n = intent.getStringExtra("notify");
+            view.post(() -> {
+                if ("guest".equals(n)) showBanner("guest", "Guest request",
+                        "Jordan wants to join your stream");
+                else if ("error".equals(n)) showBanner("error", "Stream error",
+                        "Connection lost — check your PS5 is still on");
+                else showBanner("session", "Connected",
+                        "Streaming from your PS5 · 1080p 60 fps");
+            });
+        }
         if (intent.hasExtra("help")) {
             String[] h = LinkView.HELP.get(intent.getStringExtra("help"));
             if (h != null) view.post(() -> showHelp(h[0], h[1]));
@@ -206,10 +317,11 @@ public class MainActivity extends Activity {
                     view.invalidate();
                 }, 2500);
         }
-        if (intent.hasExtra("screen")) showScreen(intent.getIntExtra("screen", 0));
-        if (intent.hasExtra("tab")) showTabScreen(intent.getIntExtra("tab", 0));
+        if (intent.hasExtra("screen")) { int sc = intent.getIntExtra("screen", 0); if (sc >= 0 && sc <= 6) showScreen(sc); }
+        if (intent.hasExtra("tab")) { int tb = intent.getIntExtra("tab", 0); if (tb == 0 || tb == 1 || tb == 2 || tb == 5) showTabScreen(tb); }
         if (intent.hasExtra("settingscat")) {
-            settingsCategory = intent.getIntExtra("settingscat", -1);
+            int cat = intent.getIntExtra("settingscat", -1);
+            settingsCategory = (cat >= -1 && cat <= 5) ? cat : -1;
             showScreen(2);
         }
         if (intent.hasExtra("threefinger"))
@@ -310,7 +422,10 @@ public class MainActivity extends Activity {
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
     }
 
-    void playMyPs5() { probeHost(1); }
+    void playMyPs5() {
+        showScreen(3);
+        engine.connect();
+    }
     void checkHost() { probeHost(0); }
     void startHosting() {
         hostingMessage = "Checking your PS5…";
@@ -335,11 +450,8 @@ public class MainActivity extends Activity {
                         + " · " + host.rttMs + " ms"
                         + (host.paired ? " · paired" : " · pairing needed");
                 if (purpose == 1) {
-                    // TODO: Moonlight core pairing/session start goes here.
-                    // Until it lands we say so — never fake-connect.
-                    Toast.makeText(this,
-                            "Host found. Stream core not integrated yet (v1.0.11 scaffold).",
-                            Toast.LENGTH_LONG).show();
+                    showScreen(3);
+                    engine.connect();
                 } else if (purpose == 2) {
                     hostingMessage = "PS5 found, but the Squirtle Link host "
                             + "payload isn't integrated yet — hosting will start "
@@ -397,7 +509,7 @@ public class MainActivity extends Activity {
             if (!joinConnecting) return;
             joinConnecting = false;
             joinMessage = "Couldn't reach the host. Guest broker isn't "
-                    + "integrated in v1.0.11 yet — code and permission are saved.";
+                    + "integrated in v1.0.17 yet — code and permission are saved.";
             view.invalidate();
         }, 3500);
     }
@@ -617,9 +729,11 @@ public class MainActivity extends Activity {
                 getWindow().setBackgroundDrawable(new ColorDrawable(barCol));
                 getWindow().setNavigationBarColor(barCol);
             }
-            c.drawColor(bgColor());
-            if (screen == 3) { drawGameplay(c); return; }
-            if (screen == 6) { drawEditor(c); return; }
+            boolean liveVideo = screen == 3 && engine != null
+                    && engine.surfaceView.getVisibility() == View.VISIBLE;
+            if (!liveVideo) c.drawColor(bgColor());
+            if (screen == 3) { drawGameplay(c); drawBanner(c); return; }
+            if (screen == 6) { drawEditor(c); drawBanner(c); return; }
             drawHeader(c);
             java.util.List<Object[]> headerHits = new ArrayList<>(hits);
             float endY;
@@ -664,6 +778,7 @@ public class MainActivity extends Activity {
             if ((screen == 2 && settingsCategory >= 0) || screen == 4)
                 drawFloatingBack(c);
             drawHelpPopup(c);
+            drawBanner(c);
         }
         float maxScroll = 0;
 
@@ -1161,7 +1276,7 @@ public class MainActivity extends Activity {
                         {"action", "Best defaults preset", "Apply", "best-defaults"},
                         {"action", "Reset all settings", "Reset", "reset-defaults"},
                 });
-                drawWrapped(c, "Squirtle Link v1.0.11 (12) · defaults are highest "
+                drawWrapped(c, "Squirtle Link v1.0.17 (18) · defaults are highest "
                         + "quality with best performance; quality is never lowered "
                         + "automatically. Long-press any setting for what it does.",
                         x + dp(4), y + dp(16), w - dp(8), 12, subColor());
@@ -1247,7 +1362,7 @@ public class MainActivity extends Activity {
                     {"action", "Reset all settings", "Reset", "reset-defaults"},
             });
             if (settingsCategory == 2) y = drawButtonStylePreview(c, x, w, y);
-            drawWrapped(c, "Squirtle Link v1.0.11 (12) · settings save instantly and apply to the next stream. "
+            drawWrapped(c, "Squirtle Link v1.0.17 (18) · settings save instantly and apply to the next stream. "
                     + "Opacity, size, layout, deadzones, haptics, theme and stats apply in this app now; "
                     + "stream-engine values are saved into the session config for the core.",
                     x + dp(4), y + dp(16), w - dp(8), 12, subColor());
@@ -1517,6 +1632,70 @@ public class MainActivity extends Activity {
 
         /** Small in-app popup card near the long-pressed setting.
          *  Tap anywhere outside it to dismiss. */
+        RectF bannerRect = null;
+        java.util.List<Object[]> bannerHits = new ArrayList<>();
+        void drawBanner(Canvas c) {
+            bannerHits.clear();
+            if (bannerKind == null) { bannerRect = null; return; }
+            long age = System.currentTimeMillis() - bannerShownAt;
+            float t = Math.min(1f, age / 280f);
+            float ease = 1f - (1f - t) * (1f - t);
+            if (t < 1f) postInvalidateOnAnimation();
+            float w = Math.min(getWidth() - dp(24), dp(520));
+            boolean guest = bannerKind.equals("guest");
+            java.util.List<String> lines = wrapLines(bannerBody, w - dp(86), 13.5f);
+            if (lines.size() > 2) lines = lines.subList(0, 2);
+            float h = dp(58) + lines.size() * dp(18) + dp(44);
+            float x = (getWidth() - w) / 2;
+            float y = dp(14) + topInsetPx - (1f - ease) * (h + dp(24));
+            RectF card = new RectF(x, y, x + w, y + h);
+            bannerRect = card;
+            rrect(c, card, 22, 0xE614181D);
+            // PS logo in a soft circle, accent dot by kind.
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFF20262F);
+            c.drawCircle(x + dp(34), y + dp(34), dp(21), p);
+            if (psLogo != null) drawLogo(c, x + dp(22), y + dp(25), 17, 255);
+            int dot = bannerKind.equals("error") ? 0xFFFF3B30
+                    : bannerKind.equals("guest") ? 0xFF2E8CFF : GREEN;
+            p.setColor(dot);
+            c.drawCircle(x + w - dp(20), y + dp(22), dp(4), p);
+            text(c, bannerTitle, x + dp(66), y + dp(30), 15, WHITE,
+                    true, Paint.Align.LEFT);
+            float ly = y + dp(52);
+            for (String line : lines) {
+                text(c, line, x + dp(66), ly, 13.5f, 0xFFC7CDD6,
+                        false, Paint.Align.LEFT);
+                ly += dp(18);
+            }
+            // Explicit close (X) top-right, PS style.
+            text(c, "✕", x + w - dp(20), y + dp(42), 13, 0xFF9AA3AE,
+                    false, Paint.Align.CENTER);
+            bannerHits.add(new Object[]{new RectF(x + w - dp(38), y + dp(24),
+                    x + w - dp(2), y + dp(54)), "banner:Close"});
+            if (!guest) {
+                RectF pill = new RectF(x + w - dp(116), y + h - dp(40),
+                        x + w - dp(16), y + h - dp(10));
+                rrect(c, pill, 15, WHITE);
+                text(c, "Confirm", pill.centerX(), pill.centerY() + dp(5),
+                        13, BLACK, true, Paint.Align.CENTER);
+                bannerHits.add(new Object[]{pill, "banner:Confirm"});
+            }
+            if (guest) {
+                String[] acts = {"Allow control", "View only", "Deny"};
+                float aw = (w - dp(56)) / 3f;
+                for (int i = 0; i < 3; i++) {
+                    RectF pill = new RectF(x + dp(16) + i * (aw + dp(12)),
+                            y + h - dp(40), x + dp(16) + i * (aw + dp(12)) + aw,
+                            y + h - dp(10));
+                    rrect(c, pill, 15, i == 0 ? WHITE
+                            : i == 2 ? 0xFF3A1D22 : 0xFF20262F);
+                    text(c, acts[i], pill.centerX(), pill.centerY() + dp(5),
+                            13, i == 0 ? BLACK : WHITE, true, Paint.Align.CENTER);
+                    bannerHits.add(new Object[]{pill, "banner:" + acts[i]});
+                }
+            }
+        }
+
         void drawHelpPopup(Canvas c) {
             if (helpTitle == null) return;
             // Small bottom pill, PS-app style: translucent dark fill,
@@ -1827,14 +2006,21 @@ public class MainActivity extends Activity {
 
         void drawGameplay(Canvas c) {
             RectF st = stage();
-            // Letterbox outside the stage (portrait windows stay clean).
-            p.setStyle(Paint.Style.FILL); p.setColor(0xFF000000);
-            c.drawRect(0, 0, getWidth(), getHeight(), p);
+            boolean live = engine != null && (engine.streaming()
+                    || engine.state() == StreamEngine.State.CONNECTING
+                    || engine.state() == StreamEngine.State.PAIRING);
+            if (!live) {
+                // Letterbox outside the stage (portrait windows stay clean).
+                p.setStyle(Paint.Style.FILL); p.setColor(0xFF000000);
+                c.drawRect(0, 0, getWidth(), getHeight(), p);
+            }
             // Display fit applies to the picture area: Fit = stage,
             // Fill/Stretch = full window behind the same controls.
             RectF pic = settings.displayFit().equals("Fit")
                     ? st : new RectF(0, 0, getWidth(), getHeight());
-            // Placeholder backdrop: dark gradient art, NOT a live stream.
+            // Placeholder backdrop only when not streaming; live video
+            // is on the SurfaceView behind this view.
+            if (!live) {
             p.setShader(new LinearGradient(pic.left, pic.top, pic.right, pic.bottom,
                     artGradient(), null, Shader.TileMode.CLAMP));
             c.drawRect(pic, p);
@@ -1849,6 +2035,7 @@ public class MainActivity extends Activity {
                 rp.lineTo(pic.right, pic.bottom); rp.close();
                 p.setColor(new int[]{0x55000000, 0x77000000, 0x99000000}[i]);
                 c.drawPath(rp, p);
+            }
             }
             // green status dot, top-left of stage
             p.setColor(Color.argb(55, 34, 211, 95)); // small, more transparent green
@@ -1866,7 +2053,9 @@ public class MainActivity extends Activity {
                         settings.resolution() + " · " + settings.fps() + " fps · " + settings.codec(),
                         settings.bitrateMbps() + " Mbps · FEC " + settings.fecPct()
                                 + "% · jitter " + settings.jitterMs() + " ms",
-                        "RTT — · loss — · " + settings.displayFit()
+                        "RTT " + (engine != null && engine.rttMs() >= 0
+                                ? engine.rttMs() + " ms" : "—") + " · "
+                                + settings.displayFit()
                                 + (settings.hdr() ? " · HDR" : " · SDR")};
                 float bw = dp(252), bh = dp(64);
                 RectF box = new RectF(st.left + dp(24), st.top + dp(52),
@@ -1877,7 +2066,10 @@ public class MainActivity extends Activity {
                             12.5f, WHITE, false, Paint.Align.LEFT);
             }
             // honest preview label, small, center-low (clear of sticks)
-            String label = "Not connected — preview · 3-finger tap to exit";
+            String label = engine != null && engine.streaming()
+                    ? "Streaming · 3-finger tap to exit"
+                    : (streamMessage != null ? streamMessage
+                            : "Not connected — preview · 3-finger tap to exit");
             p.setTextSize(dp(11));
             float lw = p.measureText(label) + dp(28);
             float cx = st.centerX(), ly = st.top + st.height() * 0.70f;
@@ -2386,6 +2578,31 @@ public class MainActivity extends Activity {
 
         // ---------- Touch ----------
         @Override public boolean onTouchEvent(MotionEvent e) {
+            if (bannerKind != null && bannerRect != null
+                    && e.getActionMasked() == MotionEvent.ACTION_DOWN
+                    && bannerRect.contains(e.getX(), e.getY())) {
+                for (Object[] hit : bannerHits) {
+                    if (((RectF) hit[0]).contains(e.getX(), e.getY())) {
+                        String act = (String) hit[1];
+                        dismissBanner();
+                        if (act.equals("banner:Close")
+                                || act.equals("banner:Confirm"))
+                            return true;
+                        // Guest resolved: confirmation auto-closes.
+                        showBanner("session", "Guest",
+                                act.equals("banner:Deny") ? "Guest denied"
+                                        : act.equals("banner:View only")
+                                                ? "Guest can watch"
+                                                : "Guest can control");
+                        helpHandler.postDelayed(() -> {
+                            if ("session".equals(bannerKind)) dismissBanner();
+                        }, 2600);
+                        return true;
+                    }
+                }
+                dismissBanner();
+                return true;
+            }
             if (screen == 3) return gameplayTouch(e);
             if (screen == 6) return editorTouch(e);
             int act = e.getActionMasked();
@@ -2497,6 +2714,12 @@ public class MainActivity extends Activity {
             invalidate();
         }
 
+        void pushInput() {
+            if (engine != null)
+                engine.updateInput(pressed, lStickX, lStickY, rStickX, rStickY,
+                        dp(STICK_TRAVEL_DP));
+        }
+
         boolean gameplayTouch(MotionEvent e) {
             int act = e.getActionMasked();
             int idx = e.getActionIndex();
@@ -2527,6 +2750,7 @@ public class MainActivity extends Activity {
                         if (ct.name.endsWith("Stick"))
                             stickBase.put(pid, new float[]{ct.cx, ct.cy});
                         haptic();
+                        pushInput();
                         invalidate();
                         break;
                     }
@@ -2568,6 +2792,7 @@ public class MainActivity extends Activity {
                         else { rStickX = dx; rStickY = dy; }
                     }
                 }
+                pushInput();
                 invalidate();
             } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_POINTER_UP
                     || act == MotionEvent.ACTION_CANCEL) {
@@ -2583,6 +2808,7 @@ public class MainActivity extends Activity {
                     lStickX = lStickY = rStickX = rStickY = 0;
                     lStickOverTarget = rStickOverTarget = 0;
                     haptic();
+                    if (engine != null) engine.stop(false);
                     showScreen(0);
                     return true;
                 }
@@ -2596,15 +2822,16 @@ public class MainActivity extends Activity {
                     if (name.equals("LStick")) { lStickX = 0; lStickY = 0; lStickOverTarget = 0; }
                     if (name.equals("RStick")) { rStickX = 0; rStickY = 0; rStickOverTarget = 0; }
                     if (name.equals("PS") && act != MotionEvent.ACTION_CANCEL) {
+                        pushInput();
+                        if (engine != null) engine.stop(false);
                         showScreen(0);
                         return true;
                     }
                     if (name.equals("Mute")) {
                         boolean mic = !settings.mic();
                         settings.put("mic", mic);
-                        Toast.makeText(MainActivity.this,
-                                mic ? "Microphone on" : "Microphone muted",
-                                Toast.LENGTH_SHORT).show();
+                        showBanner("session", "Voice",
+                                mic ? "Microphone on" : "Microphone muted");
                     }
                 }
                 invalidate();
@@ -2684,8 +2911,7 @@ public class MainActivity extends Activity {
                 invalidate();
             } else if (a.startsWith("host-stub:")) {
                 hostingMessage = a.substring(10);
-                Toast.makeText(MainActivity.this, hostingMessage,
-                        Toast.LENGTH_LONG).show();
+                showBanner("host", "Hosting", hostingMessage);
                 invalidate();
             } else if (a.equals("play")) {
                 playMyPs5();
@@ -2739,13 +2965,11 @@ public class MainActivity extends Activity {
                 invalidate();
             } else if (a.equals("best-defaults")) {
                 settings.applyBestDefaults();
-                Toast.makeText(MainActivity.this, "Best defaults applied",
-                        Toast.LENGTH_SHORT).show();
+                showBanner("session", "Settings", "Best defaults applied");
                 invalidate();
             } else if (a.equals("reset-defaults")) {
                 settings.resetDefaults();
-                Toast.makeText(MainActivity.this, "Settings reset to defaults",
-                        Toast.LENGTH_SHORT).show();
+                showBanner("session", "Settings", "Settings reset to defaults");
                 invalidate();
             }
         }
