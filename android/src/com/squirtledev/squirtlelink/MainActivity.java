@@ -88,7 +88,7 @@ public class MainActivity extends Activity {
     }
 
     // Screen state
-    int screen = 0; // 0 Connect, 1 Join, 2 Settings, 3 Gameplay, 4 Remap, 5 Host
+    int screen = 0; // 0 Connect, 1 Join, 2 Settings, 3 Gameplay, 4 Remap, 5 Host, 6 Controls editor
     String hostStatus = "Not checked yet";
     int hostState = 0;              // 0 idle, 1 searching, 2 found, 3 not found
     Streaming.HostInfo foundHost;
@@ -153,7 +153,10 @@ public class MainActivity extends Activity {
                 if (v.equals("true") || v.equals("false")) settings.put(k, Boolean.parseBoolean(v));
                 else {
                     try { settings.put(k, Integer.parseInt(v)); }
-                    catch (NumberFormatException e) { settings.put(k, v); }
+                    catch (NumberFormatException e) {
+                        try { settings.put(k, Float.parseFloat(v)); }
+                        catch (NumberFormatException e2) { settings.put(k, v); }
+                    }
                 }
             }
         }
@@ -190,7 +193,7 @@ public class MainActivity extends Activity {
         screen = s;
         keypadOpen = false;
         if (view != null) view.scrollY = 0; // every screen starts at top
-        if (s == 3) {
+        if (s == 3 || s == 6) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             if (settings.keepScreenOn())
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -289,7 +292,7 @@ public class MainActivity extends Activity {
                     // TODO: Moonlight core pairing/session start goes here.
                     // Until it lands we say so — never fake-connect.
                     Toast.makeText(this,
-                            "Host found. Stream core not integrated yet (v1.0.9 scaffold).",
+                            "Host found. Stream core not integrated yet (v1.0.10 scaffold).",
                             Toast.LENGTH_LONG).show();
                 } else if (purpose == 2) {
                     hostingMessage = "PS5 found, but the Squirtle Link host "
@@ -348,7 +351,7 @@ public class MainActivity extends Activity {
             if (!joinConnecting) return;
             joinConnecting = false;
             joinMessage = "Couldn't reach the host. Guest broker isn't "
-                    + "integrated in v1.0.9 yet — code and permission are saved.";
+                    + "integrated in v1.0.10 yet — code and permission are saved.";
             view.invalidate();
         }, 3500);
     }
@@ -390,7 +393,7 @@ public class MainActivity extends Activity {
         float animFromScroll = 0;
         long animStartMs = 0, tabAnimStartMs = 0;
         int animFreezeMs = -1; // QA hook: freeze transition at this ms
-        static final long TAB_ANIM_MS = 420;
+        static final long TAB_ANIM_MS = 400;
         // 3-finger tap to leave gameplay (user 2026-12-29). PS button
         // also still goes home (user choice, unchanged).
         final Map<Integer, Long> pointerDownAt = new HashMap<>();
@@ -403,18 +406,75 @@ public class MainActivity extends Activity {
 
         float dp(float v) { return v * u; }
 
-        // Theme applies visibly to every screen background/card.
-        int bgColor() {
+        // PS-app appearance themes (palettes frame-sampled in
+        // SquirtleStation): Match Device / Dark / Light / Starlight
+        // Blue / Nova Pink / Cosmic Red / Galactic Purple / Midnight
+        // Black. Columns: bg, card, card2, sub, tabBg, tabPill,
+        // accent, line. Text is white except Light (black).
+        static final String[] THEME_NAMES = {"Match Device", "Dark", "Light",
+                "Starlight Blue", "Nova Pink", "Cosmic Red",
+                "Galactic Purple", "Midnight Black"};
+        static final int[][] THEMES = {
+            null, // Match Device resolves to Dark/Light
+            {0xFF121314,0xFF1D1E20,0xFF2C2D33,0xFF9A9A9A,0xFF1F2024,0xFF303134,0xFF2E8CFF,0xFF2A2B2E},
+            {0xFFFFFFFF,0xFFF2F2F4,0xFFD8D8DE,0xFF666666,0xFFEDEDF0,0xFFD8D8DE,0xFF0578D5,0xFFE0E0E5},
+            {0xFF1B222C,0xFF252E3A,0xFF364355,0xFF9FB0C3,0xFF303B4A,0xFF424F63,0xFF0385BF,0xFF334052},
+            {0xFF281322,0xFF36202F,0xFF4A3042,0xFFC4A3B8,0xFF402A3B,0xFF54384D,0xFFE7005F,0xFF4A3042},
+            {0xFF1F121B,0xFF2C1C28,0xFF42303C,0xFFBFA3B4,0xFF382633,0xFF4C3545,0xFFA8003D,0xFF42303C},
+            {0xFF181520,0xFF242130,0xFF372F4D,0xFFACA6C4,0xFF302B42,0xFF423C59,0xFF7A5CFF,0xFF372F4D},
+            {0xFF000000,0xFF141416,0xFF22232A,0xFF8C8C8C,0xFF26272C,0xFF37383C,0xFF2E8CFF,0xFF26272C},
+        };
+        int themeIdx() {
             String t = settings.theme();
-            return t.equals("PS Blue") ? 0xFF061A38 : t.equals("Black") ? 0xFF000000 : BG;
+            // Migrate pre-v1.0.10 names.
+            if (t.equals("PS Blue")) t = "Starlight Blue";
+            if (t.equals("Black")) t = "Midnight Black";
+            for (int i = 0; i < THEME_NAMES.length; i++)
+                if (THEME_NAMES[i].equals(t)) return i;
+            return 1;
         }
-        int cardColor() {
-            String t = settings.theme();
-            return t.equals("PS Blue") ? 0xFF0E2C55 : t.equals("Black") ? 0xFF101216 : CARD;
+        int[] palette() {
+            int idx = themeIdx();
+            if (idx == 0) {
+                int night = getResources().getConfiguration().uiMode
+                        & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+                idx = night == android.content.res.Configuration.UI_MODE_NIGHT_YES ? 1 : 2;
+            }
+            return THEMES[idx];
         }
-        int card2Color() {
-            String t = settings.theme();
-            return t.equals("PS Blue") ? 0xFF163A6B : t.equals("Black") ? 0xFF1A1E24 : CARD2;
+        boolean lightTheme() { return palette() == THEMES[2]; }
+        int bgColor()    { return palette()[0]; }
+        int cardColor()  { return palette()[1]; }
+        int card2Color() { return palette()[2]; }
+        int subColor()   { return palette()[3]; }
+        int tabBgColor() { return palette()[4]; }
+        int tabPillColor() { return palette()[5]; }
+        int accentColor(){ return palette()[6]; }
+        int lineColor()  { return palette()[7]; }
+        int fg()         { return lightTheme() ? 0xFF000000 : WHITE; }
+        int primaryBg()  { return fg(); }
+        int primaryFg()  { return lightTheme() ? WHITE : BLACK; }
+        int effectiveThemeIdx() {
+            int idx = themeIdx();
+            if (idx == 0) {
+                int night = getResources().getConfiguration().uiMode
+                        & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+                idx = night == android.content.res.Configuration.UI_MODE_NIGHT_YES ? 1 : 2;
+            }
+            return idx;
+        }
+        /** Living Room PS5 / gameplay mountains artwork recolors
+         *  with the theme (user 2026-12-29): 3 gradient stops. */
+        int[] artGradient() {
+            switch (effectiveThemeIdx()) {
+                case 2: return new int[]{0xFF7FB8E8, 0xFF4FA8C9, 0xFF3E9B8A}; // Light sky
+                case 3: return new int[]{0xFF0B2A5E, 0xFF0E4D8C, 0xFF123B6E}; // Starlight Blue
+                case 4: return new int[]{0xFF4A1030, 0xFF7A1E4E, 0xFF3D1430}; // Nova Pink
+                case 5: return new int[]{0xFF3D0F1E, 0xFF6E1630, 0xFF2E1220}; // Cosmic Red
+                case 6: return new int[]{0xFF241447, 0xFF3D2680, 0xFF1E2A5E}; // Galactic Purple
+                case 7: return new int[]{0xFF0A0D14, 0xFF141A26, 0xFF0D121C}; // Midnight Black
+                default: return new int[]{0xFF0B2A4A, 0xFF0E4D5C, 0xFF123B2E}; // Dark
+            }
         }
 
         /** Draw a real PS-app icon centered at (cx,cy), tinted, no box.
@@ -436,6 +496,8 @@ public class MainActivity extends Activity {
             Bitmap bmp = scaled(psLogo, Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
             Paint lp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
             lp.setAlpha(alpha);
+            if (alpha == 255 && lightTheme())
+                lp.setColorFilter(new PorterDuffColorFilter(BLACK, PorterDuff.Mode.SRC_IN));
             c.drawBitmap(bmp, x, y, lp);
         }
 
@@ -462,13 +524,14 @@ public class MainActivity extends Activity {
         void hit(RectF r, String action) { hits.add(new Object[]{r, action}); }
 
         @Override protected void onDraw(Canvas c) {
-            u = (screen == 3 ? Math.min(getWidth(), getHeight()) : getWidth()) / 390f;
-            if (screen == 3) // gameplay unit scales with control-size setting
+            u = (screen == 3 || screen == 6 ? Math.min(getWidth(), getHeight()) : getWidth()) / 390f;
+            if (screen == 3 || screen == 6) // gameplay unit scales with control-size setting
                 u = stageScale() * settings.controlSizePct() / 100f
                         * (settings.layout().equals("Compact") ? 0.85f : 1f);
             hits.clear();
             c.drawColor(bgColor());
             if (screen == 3) { drawGameplay(c); return; }
+            if (screen == 6) { drawEditor(c); return; }
             drawHeader(c);
             java.util.List<Object[]> headerHits = new ArrayList<>(hits);
             float endY;
@@ -476,28 +539,23 @@ public class MainActivity extends Activity {
                     : System.currentTimeMillis() - animStartMs;
             if (animFromScreen >= 0 && animElapsed < TAB_ANIM_MS) {
                 float t = animElapsed / (float) TAB_ANIM_MS;
-                // Outgoing: holds briefly, then slides away from the
-                // travel direction and fades to blank.
-                float outT = clamp((t - 0.14f) / 0.42f, 0f, 1f);
-                float outEase = outT * outT * (3 - 2 * outT);
-                if (outT < 1f) {
-                    int incomingCat = settingsCategory;
-                    if (animFromScreen == 2) settingsCategory = animFromCat;
-                    drawContent(c, animFromScreen, animFromScroll,
-                            -animDir * dp(56) * outEase, 0,
-                            Math.round(255 * (1 - outEase)));
-                    settingsCategory = incomingCat;
-                    hits.clear(); hits.addAll(headerHits);
-                }
-                // Incoming: slides over from the travel direction,
-                // fades in and settles down into place. Forward
-                // (next tab / settings push) enters from the right;
-                // back enters from the left — direction-aware.
-                float inT = clamp((t - 0.22f) / 0.78f, 0f, 1f);
-                float inEase = 1 - (1 - inT) * (1 - inT);
+                // Full-width directional slide (user 2026-12-29):
+                // next page scrolls over from the right, back scrolls
+                // back from the left, like the PS app / Station.
+                // Both pages move together from t=0; outgoing exits
+                // the opposite side. Header + tab pill stay put.
+                float ease = 1 - (1 - t) * (1 - t) * (1 - t);
+                float wpx = getWidth();
+                int incomingCat = settingsCategory;
+                if (animFromScreen == 2) settingsCategory = animFromCat;
+                drawContent(c, animFromScreen, animFromScroll,
+                        -animDir * wpx * ease, 0, 255);
+                settingsCategory = incomingCat;
+                hits.clear(); hits.addAll(headerHits);
                 endY = drawContent(c, screen, scrollY,
-                        animDir * dp(52) * (1 - inEase),
-                        -dp(10) * (1 - inEase), Math.round(255 * inEase));
+                        animDir * wpx * (1 - ease), 0, 255);
+                // No stale-coordinate taps mid-slide.
+                hits.clear(); hits.addAll(headerHits);
                 if (animFreezeMs < 0) postInvalidateDelayed(16);
             } else {
                 animFromScreen = -1;
@@ -523,6 +581,9 @@ public class MainActivity extends Activity {
             c.clipRect(0, dp(64), getWidth(),
                     getHeight() - dp(keypadOpen ? 300 : 78));
             c.translate(dx, dy - scroll);
+            p.setShader(null); p.setStyle(Paint.Style.FILL); p.setColor(bgColor());
+            c.drawRect(-dp(24), scroll - dp(80), getWidth() + dp(24),
+                    scroll + getHeight(), p);
             int layer = alpha < 255 ? c.saveLayerAlpha(null, alpha) : -1;
             float endY = scr == 0 ? drawConnect(c)
                     : scr == 1 ? drawJoin(c)
@@ -555,23 +616,30 @@ public class MainActivity extends Activity {
                 drawLogo(c, x, dp(18), 30, 255);
                 x += w + dp(12);
             }
-            text(c, "Squirtle Link", x, dp(34), 19, WHITE, true, Paint.Align.LEFT);
-            text(c, "Jailbreak streaming", x, dp(52), 12.5f, SUB, false, Paint.Align.LEFT);
+            text(c, "Squirtle Link", x, dp(34), 19, fg(), true, Paint.Align.LEFT);
+            text(c, "Jailbreak streaming", x, dp(52), 12.5f, subColor(), false, Paint.Align.LEFT);
             // Settings lives top-right (real PS-app gear, no invented
             // sun-gear) on every main screen; bottom nav is
             // Connect / Join / Host only (user 2026-12-29).
             float gx = getWidth() - dp(40), gy = dp(34);
-            if (screen == 2 || screen == 4) {
-                p.setStyle(Paint.Style.FILL); p.setColor(card2Color());
-                c.drawCircle(gx, gy, dp(21), p);
-            }
-            drawIcon(c, iconGear, gx, gy, 27, WHITE);
+            // Just the gear, no button background/circle (PS app).
+            drawIcon(c, iconGear, Math.round(gx), Math.round(gy), 26, fg());
             hit(new RectF(gx - dp(24), gy - dp(24), gx + dp(24), gy + dp(24)), "tab:2");
         }
 
+        float fitSize(String s, float size, float maxW) {
+            p.setTextSize(dp(size));
+            while (size > 9.5f && p.measureText(s) > maxW) {
+                size -= 0.5f;
+                p.setTextSize(dp(size));
+            }
+            return size;
+        }
         void titleBlock(Canvas c, String title, String sub) {
-            lightText(c, title, dp(22), dp(122), 40, WHITE);
-            text(c, sub, dp(22), dp(148), 15, SUB, false, Paint.Align.LEFT);
+            lightText(c, title, dp(22), dp(122),
+                    fitSize(title, 40, getWidth() - dp(110)), fg());
+            text(c, sub, dp(22), dp(148),
+                    fitSize(sub, 15, getWidth() - dp(44)), subColor(), false, Paint.Align.LEFT);
         }
 
         // ---------- Connect ----------
@@ -586,7 +654,7 @@ public class MainActivity extends Activity {
             c.clipPath(clip);
             p.setStyle(Paint.Style.FILL);
             p.setShader(new LinearGradient(0, y, w, y + dp(156),
-                    new int[]{0xFF0B2A4A, 0xFF0E4D5C, 0xFF123B2E}, null, Shader.TileMode.CLAMP));
+                    artGradient(), null, Shader.TileMode.CLAMP));
             c.drawRect(card, p);
             p.setShader(null);
             // abstract ridge silhouettes
@@ -610,7 +678,7 @@ public class MainActivity extends Activity {
             rrect(c, new RectF(x, y + dp(100), x + w, y + dp(156)), 0, 0xB3000000);
             c.restore();
             int dot = hostState == 2 ? GREEN : hostState == 1 ? 0xFFFFC24B
-                    : hostState == 3 ? 0xFFFF5A5A : SUB;
+                    : hostState == 3 ? 0xFFFF5A5A : subColor();
             p.setStyle(Paint.Style.FILL); p.setColor(dot);
             c.drawCircle(x + dp(20), y + dp(112), dp(4.5f), p);
             text(c, hostState == 2 ? "PS5 READY" : hostState == 1 ? "SEARCHING"
@@ -623,9 +691,9 @@ public class MainActivity extends Activity {
             y += dp(156 + 14);
             // Play pill
             RectF play = new RectF(x + dp(14), y, x + w - dp(14), y + dp(54));
-            rrect(c, play, 27, WHITE);
+            rrect(c, play, 27, fg());
             text(c, hostState == 1 ? "Searching…" : "Play My PS5",
-                    play.centerX(), play.centerY() + dp(6), 17, BLACK, true, Paint.Align.CENTER);
+                    play.centerX(), play.centerY() + dp(6), 17, primaryFg(), true, Paint.Align.CENTER);
             hit(play, "play");
             y += dp(54 + 14);
             // Quality chips (live from settings)
@@ -637,25 +705,25 @@ public class MainActivity extends Activity {
             for (int i = 0; i < 3; i++) {
                 RectF ch = new RectF(x + i * (cw + dp(10)), y, x + i * (cw + dp(10)) + cw, y + dp(56));
                 rrect(c, ch, 16, cardColor());
-                text(c, chips[i][0], ch.left + dp(14), y + dp(26), 16, WHITE, true, Paint.Align.LEFT);
-                text(c, chips[i][1], ch.left + dp(14), y + dp(45), 12.5f, SUB, false, Paint.Align.LEFT);
+                text(c, chips[i][0], ch.left + dp(14), y + dp(26), 16, fg(), true, Paint.Align.LEFT);
+                text(c, chips[i][1], ch.left + dp(14), y + dp(45), 12.5f, subColor(), false, Paint.Align.LEFT);
             }
             y += dp(56 + 14);
             // Join card
             RectF join = new RectF(x, y, x + w, y + dp(76));
             rrect(c, join, 20, cardColor());
-            drawIcon(c, tabSearch, x + dp(34), y + dp(38), 30, WHITE);
-            text(c, "Join a Stream", x + dp(64), y + dp(35), 18, WHITE, true, Paint.Align.LEFT);
-            text(c, "Enter a host code", x + dp(64), y + dp(57), 13.5f, SUB, false, Paint.Align.LEFT);
+            drawIcon(c, tabSearch, x + dp(34), y + dp(38), 30, fg());
+            text(c, "Join a Stream", x + dp(64), y + dp(35), 18, fg(), true, Paint.Align.LEFT);
+            text(c, "Enter a host code", x + dp(64), y + dp(57), 13.5f, subColor(), false, Paint.Align.LEFT);
             chevron(c, x + w - dp(26), y + dp(38));
             hit(join, "tab:1");
             y += dp(76 + 14);
             // Hosting card
             RectF host = new RectF(x, y, x + w, y + dp(104));
             rrect(c, host, 20, cardColor());
-            drawIcon(c, tabPlay, x + dp(34), y + dp(36), 34, WHITE);
-            text(c, "Host your PS5", x + dp(64), y + dp(40), 18, WHITE, true, Paint.Align.LEFT);
-            text(c, "Guests join direct to your console", x + dp(64), y + dp(62), 13.5f, SUB,
+            drawIcon(c, tabPlay, x + dp(34), y + dp(36), 34, fg());
+            text(c, "Host your PS5", x + dp(64), y + dp(40), 18, fg(), true, Paint.Align.LEFT);
+            text(c, "Guests join direct to your console", x + dp(64), y + dp(62), 13.5f, subColor(),
                     false, Paint.Align.LEFT);
             chevron(c, x + w - dp(26), y + dp(52));
             RectF pill = new RectF(x + dp(64), y + dp(72), x + dp(158), y + dp(96));
@@ -667,19 +735,19 @@ public class MainActivity extends Activity {
             // Honest status / preview controls
             if (hostStatus != null) {
                 text(c, hostStatus, x + dp(4), y + dp(14), 13,
-                        hostState == 3 ? 0xFFFF8A8A : SUB, false, Paint.Align.LEFT);
+                        hostState == 3 ? 0xFFFF8A8A : subColor(), false, Paint.Align.LEFT);
                 y += dp(26);
             }
             RectF prev = new RectF(x, y, x + w, y + dp(52));
             rrect(c, prev, 26, card2Color());
             text(c, "Preview touch controls", prev.centerX(), prev.centerY() + dp(5.5f),
-                    15.5f, WHITE, true, Paint.Align.CENTER);
+                    15.5f, fg(), true, Paint.Align.CENTER);
             hit(prev, "preview-controls");
             return y + dp(52 + 24);
         }
 
         void chevron(Canvas c, float cx, float cy) {
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2.2f)); p.setColor(SUB);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2.2f)); p.setColor(subColor());
             Path ch = new Path();
             ch.moveTo(cx - dp(4), cy - dp(7)); ch.lineTo(cx + dp(4), cy);
             ch.lineTo(cx - dp(4), cy + dp(7));
@@ -698,33 +766,33 @@ public class MainActivity extends Activity {
             // Status card (real probe)
             RectF status = new RectF(x, y, x + w, y + dp(118));
             rrect(c, status, 22, cardColor());
-            drawIcon(c, tabSocial, x + dp(38), y + dp(42), 36, WHITE);
-            text(c, "Living Room PS5", x + dp(70), y + dp(38), 19, WHITE, true,
+            drawIcon(c, tabSocial, x + dp(38), y + dp(42), 36, fg());
+            text(c, "Living Room PS5", x + dp(70), y + dp(38), 19, fg(), true,
                     Paint.Align.LEFT);
             int dot = hostState == 2 ? GREEN : hostState == 1 ? 0xFFFFC24B
-                    : hostState == 3 ? 0xFFFF5A5A : SUB;
+                    : hostState == 3 ? 0xFFFF5A5A : subColor();
             p.setStyle(Paint.Style.FILL); p.setColor(dot);
             c.drawCircle(x + dp(76), y + dp(58), dp(4.5f), p);
             text(c, hostState == 2 ? "PS5 READY" : hostState == 1 ? "CHECKING…"
                     : hostState == 3 ? "NOT FOUND" : "NOT CHECKED",
-                    x + dp(88), y + dp(63), 12, WHITE, true, Paint.Align.LEFT);
-            text(c, settings.hostIp(), x + w - dp(20), y + dp(63), 13, SUB, false,
+                    x + dp(88), y + dp(63), 12, fg(), true, Paint.Align.LEFT);
+            text(c, settings.hostIp(), x + w - dp(20), y + dp(63), 13, subColor(), false,
                     Paint.Align.RIGHT);
             RectF check = new RectF(x + dp(20), y + dp(76), x + w - dp(20), y + dp(76 + 34));
             rrect(c, check, 17, card2Color());
             text(c, hostState == 1 ? "Checking…" : "Check PS5", check.centerX(),
-                    check.centerY() + dp(5.5f), 15, WHITE, true, Paint.Align.CENTER);
+                    check.centerY() + dp(5.5f), 15, fg(), true, Paint.Align.CENTER);
             hit(check, "host-check");
             y += dp(118 + 14);
             // Start hosting
             RectF start = new RectF(x, y, x + w, y + dp(54));
-            rrect(c, start, 27, WHITE);
+            rrect(c, start, 27, fg());
             text(c, "Start Hosting", start.centerX(), start.centerY() + dp(6), 17,
-                    BLACK, true, Paint.Align.CENTER);
+                    primaryFg(), true, Paint.Align.CENTER);
             hit(start, "host-start");
             y += dp(54 + 10);
             text(c, "Hosting runs on the PS5 itself — this phone is not a middleman.",
-                    x + dp(4), y + dp(12), 12.5f, SUB, false, Paint.Align.LEFT);
+                    x + dp(4), y + dp(12), 12.5f, subColor(), false, Paint.Align.LEFT);
             y += dp(34);
             if (hostingMessage != null) {
                 RectF msg = new RectF(x, y, x + w, y + dp(74));
@@ -736,23 +804,23 @@ public class MainActivity extends Activity {
             // Guest code card — placeholder dashes, never a fake code
             RectF codeCard = new RectF(x, y, x + w, y + dp(140));
             rrect(c, codeCard, 22, cardColor());
-            text(c, "GUEST CODE", x + dp(22), y + dp(32), 12, SUB, true, Paint.Align.LEFT);
-            text(c, "----  ----", x + w / 2, y + dp(82), 40, WHITE, true,
+            text(c, "GUEST CODE", x + dp(22), y + dp(32), 12, subColor(), true, Paint.Align.LEFT);
+            text(c, "----  ----", x + w / 2, y + dp(82), 40, fg(), true,
                     Paint.Align.CENTER);
             text(c, "Appears on your TV and here when hosting starts",
-                    x + w / 2, y + dp(106), 12.5f, SUB, false, Paint.Align.CENTER);
+                    x + w / 2, y + dp(106), 12.5f, subColor(), false, Paint.Align.CENTER);
             text(c, "Expires " + settings.codeExpiry() + " · single-use",
-                    x + w / 2, y + dp(124), 12.5f, SUB, false, Paint.Align.CENTER);
+                    x + w / 2, y + dp(124), 12.5f, subColor(), false, Paint.Align.CENTER);
             y += dp(140 + 14);
             // Guest approval
             RectF approve = new RectF(x, y, x + w, y + dp(166));
             rrect(c, approve, 22, cardColor());
-            text(c, "Guest requests", x + dp(22), y + dp(36), 18, WHITE, true,
+            text(c, "Guest requests", x + dp(22), y + dp(36), 18, fg(), true,
                     Paint.Align.LEFT);
             text(c, "No requests yet. When a guest enters your code,",
-                    x + dp(22), y + dp(62), 13.5f, SUB, false, Paint.Align.LEFT);
+                    x + dp(22), y + dp(62), 13.5f, subColor(), false, Paint.Align.LEFT);
             text(c, "approve them here or on the TV.",
-                    x + dp(22), y + dp(82), 13.5f, SUB, false, Paint.Align.LEFT);
+                    x + dp(22), y + dp(82), 13.5f, subColor(), false, Paint.Align.LEFT);
             String[] labels = {"View only", "Control", "Deny"};
             float bw = (w - dp(44) - dp(20)) / 3f;
             for (int i = 0; i < 3; i++) {
@@ -760,7 +828,7 @@ public class MainActivity extends Activity {
                         x + dp(22) + i * (bw + dp(10)) + bw, y + dp(100 + 42));
                 rrect(c, b, 21, card2Color());
                 text(c, labels[i], b.centerX(), b.centerY() + dp(5.5f), 14.5f,
-                        SUB, true, Paint.Align.CENTER);
+                        subColor(), true, Paint.Align.CENTER);
                 hit(b, "host-stub:No guest is waiting yet — approval unlocks "
                         + "when the PS5 host payload is integrated.");
             }
@@ -768,27 +836,27 @@ public class MainActivity extends Activity {
             // Live session
             RectF live = new RectF(x, y, x + w, y + dp(196));
             rrect(c, live, 22, cardColor());
-            text(c, "Live session", x + dp(22), y + dp(36), 18, WHITE, true,
+            text(c, "Live session", x + dp(22), y + dp(36), 18, fg(), true,
                     Paint.Align.LEFT);
             text(c, "Not hosting · no guests connected", x + dp(22), y + dp(62),
-                    13.5f, SUB, false, Paint.Align.LEFT);
-            text(c, "New guest permission", x + dp(22), y + dp(94), 13.5f, SUB,
+                    13.5f, subColor(), false, Paint.Align.LEFT);
+            text(c, "New guest permission", x + dp(22), y + dp(94), 13.5f, subColor(),
                     false, Paint.Align.LEFT);
             boolean watch = settings.guestPermission().equals("Watch");
             RectF wBtn = new RectF(x + dp(22), y + dp(104), x + dp(168), y + dp(104 + 38));
             RectF cBtn = new RectF(x + dp(180), y + dp(104), x + w - dp(22), y + dp(104 + 38));
-            rrect(c, watch ? wBtn : cBtn, 19, WHITE);
+            rrect(c, watch ? wBtn : cBtn, 19, fg());
             text(c, "Watch", wBtn.centerX(), wBtn.centerY() + dp(5.5f), 15,
-                    watch ? BLACK : SUB, true, Paint.Align.CENTER);
+                    watch ? primaryFg() : subColor(), true, Paint.Align.CENTER);
             text(c, "Control", cBtn.centerX(), cBtn.centerY() + dp(5.5f), 15,
-                    watch ? SUB : BLACK, true, Paint.Align.CENTER);
+                    watch ? subColor() : primaryFg(), true, Paint.Align.CENTER);
             hit(wBtn, "host-perm:Watch"); hit(cBtn, "host-perm:Control");
             RectF kick = new RectF(x + dp(22), y + dp(152), x + dp(168), y + dp(152 + 34));
             RectF end = new RectF(x + dp(180), y + dp(152), x + w - dp(22), y + dp(152 + 34));
             rrect(c, kick, 17, card2Color()); rrect(c, end, 17, card2Color());
-            text(c, "Kick guest", kick.centerX(), kick.centerY() + dp(5), 14, SUB,
+            text(c, "Kick guest", kick.centerX(), kick.centerY() + dp(5), 14, subColor(),
                     true, Paint.Align.CENTER);
-            text(c, "End hosting", end.centerX(), end.centerY() + dp(5), 14, SUB,
+            text(c, "End hosting", end.centerX(), end.centerY() + dp(5), 14, subColor(),
                     true, Paint.Align.CENTER);
             hit(kick, "host-stub:No guest is connected yet.");
             hit(end, "host-stub:You're not hosting yet — End hosting unlocks "
@@ -797,7 +865,7 @@ public class MainActivity extends Activity {
             // How it works + settings link
             RectF how = new RectF(x, y, x + w, y + dp(150));
             rrect(c, how, 22, cardColor());
-            text(c, "How hosting works", x + dp(22), y + dp(36), 17, WHITE, true,
+            text(c, "How hosting works", x + dp(22), y + dp(36), 17, fg(), true,
                     Paint.Align.LEFT);
             String[] steps = {
                     "1  Start hosting on your PS5",
@@ -805,16 +873,16 @@ public class MainActivity extends Activity {
                     "3  Your guest enters it in Squirtle Link",
                     "4  You approve View only or Control"};
             for (int i = 0; i < steps.length; i++)
-                text(c, steps[i], x + dp(22), y + dp(66 + i * 24), 14, SUB, false,
+                text(c, steps[i], x + dp(22), y + dp(66 + i * 24), 14, subColor(), false,
                         Paint.Align.LEFT);
             y += dp(150 + 14);
             RectF set = new RectF(x, y, x + w, y + dp(72));
             rrect(c, set, 20, cardColor());
-            drawIcon(c, iconGear, x + dp(36), y + dp(36), 28, WHITE);
-            text(c, "Host settings", x + dp(64), y + dp(33), 17, WHITE, true,
+            drawIcon(c, iconGear, x + dp(36), y + dp(36), 28, fg());
+            text(c, "Host settings", x + dp(64), y + dp(33), 17, fg(), true,
                     Paint.Align.LEFT);
             text(c, "Permission, code expiry, queue, turn timer",
-                    x + dp(64), y + dp(55), 13, SUB, false, Paint.Align.LEFT);
+                    x + dp(64), y + dp(55), 13, subColor(), false, Paint.Align.LEFT);
             chevron(c, x + w - dp(26), y + dp(36));
             hit(set, "host-settings");
             return y + dp(72 + 24);
@@ -830,58 +898,58 @@ public class MainActivity extends Activity {
                 RectF b = new RectF(x + i * (bw + dp(8)), y, x + i * (bw + dp(8)) + bw, y + dp(58));
                 rrect(c, b, 13, card2Color());
                 if (i == code.length() && keypadOpen) {
-                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.8f)); p.setColor(BLUE);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.8f)); p.setColor(accentColor());
                     c.drawRoundRect(b, dp(13), dp(13), p);
                 }
                 if (i < code.length())
                     text(c, String.valueOf(code.charAt(i)), b.centerX(), b.centerY() + dp(8),
-                            24, WHITE, true, Paint.Align.CENTER);
+                            24, fg(), true, Paint.Align.CENTER);
             }
             hit(new RectF(x, y, x + w, y + dp(58)), "code");
             y += dp(58 + 12);
-            text(c, "Host code", x, y + dp(12), 13, SUB, false, Paint.Align.LEFT);
-            text(c, code.length() + " of 8", x + w, y + dp(12), 13, SUB, false, Paint.Align.RIGHT);
+            text(c, "Host code", x, y + dp(12), 13, subColor(), false, Paint.Align.LEFT);
+            text(c, code.length() + " of 8", x + w, y + dp(12), 13, subColor(), false, Paint.Align.RIGHT);
             y += dp(36);
             // Request card
             RectF card = new RectF(x, y, x + w, y + dp(196));
             rrect(c, card, 22, cardColor());
             if (joinConnecting) {
                 float cx = x + dp(46), cy = y + dp(52);
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(4)); p.setColor(BLUE);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(4)); p.setColor(accentColor());
                 float sweep = (System.currentTimeMillis() % 900) / 900f * 360f;
                 c.drawArc(new RectF(cx - dp(20), cy - dp(20), cx + dp(20), cy + dp(20)),
                         sweep, 270, false, p);
                 postInvalidateDelayed(50);
-                text(c, "Request sent", x + dp(86), y + dp(46), 19, WHITE, true, Paint.Align.LEFT);
-                text(c, "Waiting for the host to approve", x + dp(86), y + dp(70), 14, SUB,
+                text(c, "Request sent", x + dp(86), y + dp(46), 19, fg(), true, Paint.Align.LEFT);
+                text(c, "Waiting for the host to approve", x + dp(86), y + dp(70), 14, subColor(),
                         false, Paint.Align.LEFT);
-                text(c, "on their PS5.", x + dp(86), y + dp(90), 14, SUB, false, Paint.Align.LEFT);
+                text(c, "on their PS5.", x + dp(86), y + dp(90), 14, subColor(), false, Paint.Align.LEFT);
             } else {
-                text(c, "Ready to request", x + dp(24), y + dp(46), 19, WHITE, true, Paint.Align.LEFT);
-                text(c, "The host approves on their PS5.", x + dp(24), y + dp(70), 14, SUB,
+                text(c, "Ready to request", x + dp(24), y + dp(46), 19, fg(), true, Paint.Align.LEFT);
+                text(c, "The host approves on their PS5.", x + dp(24), y + dp(70), 14, subColor(),
                         false, Paint.Align.LEFT);
-                text(c, "You join directly — no phone middleman.", x + dp(24), y + dp(90), 14, SUB,
+                text(c, "You join directly — no phone middleman.", x + dp(24), y + dp(90), 14, subColor(),
                         false, Paint.Align.LEFT);
             }
-            p.setStyle(Paint.Style.FILL); p.setColor(LINE);
+            p.setStyle(Paint.Style.FILL); p.setColor(lineColor());
             c.drawRect(x + dp(24), y + dp(108), x + w - dp(24), y + dp(109), p);
-            text(c, "Requested permission", x + dp(24), y + dp(134), 13.5f, SUB, false, Paint.Align.LEFT);
+            text(c, "Requested permission", x + dp(24), y + dp(134), 13.5f, subColor(), false, Paint.Align.LEFT);
             boolean control = settings.joinControl();
             RectF cBtn = new RectF(x + dp(24), y + dp(146), x + dp(168), y + dp(146 + 40));
             RectF vBtn = new RectF(x + dp(182), y + dp(146), x + w - dp(24), y + dp(146 + 40));
-            rrect(c, control ? cBtn : vBtn, 20, WHITE);
+            rrect(c, control ? cBtn : vBtn, 20, fg());
             text(c, "Control", cBtn.centerX(), cBtn.centerY() + dp(5.5f), 15.5f,
-                    control ? BLACK : SUB, true, Paint.Align.CENTER);
+                    control ? primaryFg() : subColor(), true, Paint.Align.CENTER);
             text(c, "View only", vBtn.centerX(), vBtn.centerY() + dp(5.5f), 15.5f,
-                    control ? SUB : BLACK, true, Paint.Align.CENTER);
+                    control ? subColor() : primaryFg(), true, Paint.Align.CENTER);
             hit(cBtn, "perm:control"); hit(vBtn, "perm:view");
             y += dp(196 + 14);
             // Voice card
             RectF voice = new RectF(x, y, x + w, y + dp(76));
             rrect(c, voice, 20, cardColor());
-            drawIcon(c, iconHeadset, x + dp(34), y + dp(38), 32, WHITE);
-            text(c, "Voice chat", x + dp(64), y + dp(35), 17, WHITE, true, Paint.Align.LEFT);
-            text(c, "Talk with the host", x + dp(64), y + dp(57), 13.5f, SUB, false, Paint.Align.LEFT);
+            drawIcon(c, iconHeadset, x + dp(34), y + dp(38), 32, fg());
+            text(c, "Voice chat", x + dp(64), y + dp(35), 17, fg(), true, Paint.Align.LEFT);
+            text(c, "Talk with the host", x + dp(64), y + dp(57), 13.5f, subColor(), false, Paint.Align.LEFT);
             drawToggle(c, x + w - dp(76), y + dp(22), settings.voiceChat());
             hit(new RectF(x + w - dp(90), y, x + w, y + dp(76)), "toggle:voice_chat");
             y += dp(76 + 16);
@@ -892,12 +960,12 @@ public class MainActivity extends Activity {
             RectF main = new RectF(x, y, x + w, y + dp(54));
             if (joinConnecting) {
                 rrect(c, main, 27, card2Color());
-                text(c, "Cancel request", main.centerX(), main.centerY() + dp(6), 16, WHITE,
+                text(c, "Cancel request", main.centerX(), main.centerY() + dp(6), 16, fg(),
                         true, Paint.Align.CENTER);
                 hit(main, "join-cancel");
             } else {
-                rrect(c, main, 27, WHITE);
-                text(c, "Send request", main.centerX(), main.centerY() + dp(6), 16, BLACK,
+                rrect(c, main, 27, fg());
+                text(c, "Send request", main.centerX(), main.centerY() + dp(6), 16, primaryFg(),
                         true, Paint.Align.CENTER);
                 hit(main, "join-send");
             }
@@ -948,6 +1016,8 @@ public class MainActivity extends Activity {
         // Every row persists to SharedPreferences + SessionConfig.
         static final String[] SETTINGS_CATS = {"Video", "Latency & Network",
                 "Controls", "Audio & Voice", "Guest & Host", "App"};
+        static final String[] BUTTON_STYLES = {"Feathered", "Plain",
+                "Dark Glass", "Outline", "Solid Soft"};
 
         float drawSettings(Canvas c) {
             float x = dp(22), w = getWidth() - dp(44), y = dp(172);
@@ -960,7 +1030,7 @@ public class MainActivity extends Activity {
                         "FEC " + settings.fecPct() + "% · jitter "
                                 + settings.jitterMs() + " ms · input "
                                 + settings.inputRateHz() + " Hz",
-                        settings.layout() + " · opacity " + settings.opacityPct()
+                        settings.buttonStyle() + " · opacity " + settings.opacityPct()
                                 + "% · haptics " + settings.hapticsIntensity() + "%",
                         (settings.gameAudio() ? "Stereo" : "Game audio off")
                                 + " · voice " + settings.voiceJoin().toLowerCase(),
@@ -975,10 +1045,11 @@ public class MainActivity extends Activity {
                     RectF row = new RectF(x, y, x + w, y + dp(76));
                     rrect(c, row, 20, cardColor());
                     drawIcon(c, catIcons[i], x + dp(38), y + dp(38),
-                            i == 0 || i == 2 ? 34 : 30, WHITE);
-                    text(c, SETTINGS_CATS[i], x + dp(70), y + dp(35), 18, WHITE,
+                            i == 0 || i == 2 ? 34 : 30, fg());
+                    text(c, SETTINGS_CATS[i], x + dp(70), y + dp(35), 18, fg(),
                             true, Paint.Align.LEFT);
-                    text(c, subs[i], x + dp(70), y + dp(58), 13, SUB, false,
+                    text(c, subs[i], x + dp(70), y + dp(58),
+                            fitSize(subs[i], 13, w - dp(118)), subColor(), false,
                             Paint.Align.LEFT);
                     chevron(c, x + w - dp(26), y + dp(38));
                     hit(row, "settings-cat:" + i);
@@ -988,10 +1059,10 @@ public class MainActivity extends Activity {
                         {"action", "Best defaults preset", "Apply", "best-defaults"},
                         {"action", "Reset all settings", "Reset", "reset-defaults"},
                 });
-                drawWrapped(c, "Squirtle Link v1.0.9 (10) · defaults are highest "
+                drawWrapped(c, "Squirtle Link v1.0.10 (11) · defaults are highest "
                         + "quality with best performance; quality is never lowered "
                         + "automatically. Long-press any setting for what it does.",
-                        x + dp(4), y + dp(16), w - dp(8), 12, SUB);
+                        x + dp(4), y + dp(16), w - dp(8), 12, subColor());
                 return y + dp(64);
             }
             titleBlock(c, SETTINGS_CATS[settingsCategory],
@@ -1025,6 +1096,7 @@ public class MainActivity extends Activity {
             });
             if (settingsCategory == 2) y = section(c, x, w, y, "CONTROLS", new Object[][]{
                     {"value", "Touch layout", settings.layout(), "layout", new String[]{"DualSense", "Compact", "Mirrored"}},
+                    {"value", "Button style", settings.buttonStyle(), "button_style", BUTTON_STYLES},
                     {"slider", "Button opacity", settings.opacityPct() + "%", "opacity", 20, 100, settings.opacityPct()},
                     {"slider", "Control size", settings.controlSizePct() + "%", "control_size", 70, 130, settings.controlSizePct()},
                     {"slider", "Deadzone L stick", settings.deadzoneL() + "%", "deadzone_l", 0, 40, settings.deadzoneL()},
@@ -1037,6 +1109,7 @@ public class MainActivity extends Activity {
                     {"toggle", "Macros", null, "macros", settings.macros()},
                     {"toggle", "Turbo", null, "turbo", settings.turbo()},
                     {"toggle", "Auto-hide with controller", null, "auto_hide_controls", settings.autoHideControls()},
+                    {"action", "Controls editor", "Drag · size · opacity", "open-editor"},
                     {"action", "Button remapping", remapSummary(), "open-remap"},
             });
             if (settingsCategory == 3) y = section(c, x, w, y, "AUDIO & VOICE", new Object[][]{
@@ -1064,17 +1137,98 @@ public class MainActivity extends Activity {
                     {"toggle", "Picture in picture", null, "pip", settings.pip()},
                     {"toggle", "Recording", null, "recording", settings.recording()},
                     {"toggle", "Clips", null, "clips", settings.clips()},
-                    {"value", "Theme", settings.theme(), "theme", new String[]{"Dark", "PS Blue", "Black"}},
+                    {"value", "Theme", settings.theme(), "theme", THEME_NAMES},
                     {"toggle", "Notifications", null, "notifications", settings.notifications()},
                     {"toggle", "Keep screen on in stream", null, "keep_screen_on", settings.keepScreenOn()},
                     {"action", "Best defaults preset", "Apply", "best-defaults"},
                     {"action", "Reset all settings", "Reset", "reset-defaults"},
             });
-            drawWrapped(c, "Squirtle Link v1.0.9 (10) · settings save instantly and apply to the next stream. "
+            if (settingsCategory == 2) y = drawButtonStylePreview(c, x, w, y);
+            if (settingsCategory == 5) y = drawThemePreview(c, x, w, y);
+            drawWrapped(c, "Squirtle Link v1.0.10 (11) · settings save instantly and apply to the next stream. "
                     + "Opacity, size, layout, deadzones, haptics, theme and stats apply in this app now; "
                     + "stream-engine values are saved into the session config for the core.",
-                    x + dp(4), y + dp(16), w - dp(8), 12, SUB);
+                    x + dp(4), y + dp(16), w - dp(8), 12, subColor());
             return y + dp(64);
+        }
+
+        /** Live mini preview of the selected touch-button style.
+         *  Aspect preserved with black bars (letterbox): the stage
+         *  keeps 844:390, artwork/controls are never stretched and
+         *  nothing is blocked by the bars. */
+        float drawButtonStylePreview(Canvas c, float x, float w, float y) {
+            text(c, "BUTTON STYLE PREVIEW", x + dp(4), y + dp(14), 12, subColor(), true, Paint.Align.LEFT);
+            y += dp(24);
+            RectF card = new RectF(x, y, x + w, y + dp(150));
+            rrect(c, card, 20, 0xFF000000); // black bars
+            float stageW = Math.min(w - dp(24), dp(150 - 24) * 844f / 390f);
+            float stageH = stageW * 390f / 844f;
+            RectF st = new RectF(x + (w - stageW) / 2, y + (dp(150) - stageH) / 2,
+                    x + (w + stageW) / 2, y + (dp(150) + stageH) / 2);
+            p.setShader(new LinearGradient(st.left, st.top, st.right, st.bottom,
+                    artGradient(), null, Shader.TileMode.CLAMP));
+            p.setStyle(Paint.Style.FILL);
+            c.drawRect(st, p);
+            p.setShader(null);
+            float cy = st.centerY();
+            float sc = stageH / dp(390) * 2.4f; // readable preview scale, aspect kept
+            glossRoundRect(c, new RectF(st.left + stageW * 0.06f, cy - dp(15) * sc,
+                    st.left + stageW * 0.06f + dp(60) * sc, cy + dp(15) * sc), dp(15) * sc, false);
+            text(c, "L1", st.left + stageW * 0.06f + dp(30) * sc, cy + dp(6) * sc,
+                    Math.max(9f, 16 * sc), WHITE, true, Paint.Align.CENTER);
+            Ctrl petal = new Ctrl("DUp", st.left + stageW * 0.34f, cy, dp(20) * sc, dp(28) * sc);
+            glossPath(c, petalPath(petal), new RectF(petal.cx - petal.hw, petal.cy - petal.hh,
+                    petal.cx + petal.hw, petal.cy + petal.hh), false);
+            float fcx = st.left + stageW * 0.58f;
+            glossCircle(c, fcx, cy, dp(24) * sc, false, 0f);
+            p.setShader(null); p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(2.4f) * sc); p.setColor(WHITE);
+            Path tri = new Path();
+            tri.moveTo(fcx, cy - dp(10) * sc);
+            tri.lineTo(fcx - dp(10) * sc, cy + dp(8) * sc);
+            tri.lineTo(fcx + dp(10) * sc, cy + dp(8) * sc); tri.close();
+            c.drawPath(tri, p);
+            float rcx = st.left + stageW * 0.84f;
+            Path ring = new Path();
+            ring.addCircle(rcx, cy, dp(30) * sc, Path.Direction.CW);
+            glossEdge(c, ring, false);
+            glossCircle(c, rcx, cy, dp(19) * sc, false, 0f);
+            text(c, settings.buttonStyle(), x + w / 2, y + dp(140), 12.5f,
+                    WHITE, true, Paint.Align.CENTER);
+            return y + dp(150 + 22);
+        }
+
+        /** Theme swatches: tap a swatch to apply that appearance. */
+        float drawThemePreview(Canvas c, float x, float w, float y) {
+            text(c, "APPEARANCE", x + dp(4), y + dp(14), 12, subColor(), true, Paint.Align.LEFT);
+            y += dp(24);
+            float gap = dp(10), sw = (w - gap * 3) / 4f;
+            for (int i = 0; i < THEME_NAMES.length; i++) {
+                int col = i % 4, row = i / 4;
+                RectF r = new RectF(x + col * (sw + gap), y + row * dp(92),
+                        x + col * (sw + gap) + sw, y + row * dp(92) + dp(80));
+                int[] pal = i == 0 ? THEMES[1] : THEMES[i];
+                rrect(c, r, 16, pal[0]);
+                rrect(c, new RectF(r.left + dp(8), r.top + dp(10),
+                        r.right - dp(8), r.top + dp(34)), 8, pal[1]);
+                p.setStyle(Paint.Style.FILL); p.setColor(pal[6]);
+                c.drawCircle(r.left + dp(18), r.top + dp(50), dp(6), p);
+                boolean sel = settings.theme().equals(THEME_NAMES[i]);
+                if (sel) {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2.4f));
+                    p.setColor(accentColor());
+                    c.drawRoundRect(r, dp(16), dp(16), p);
+                }
+                String label = THEME_NAMES[i].replace(" ", "\n");
+                String[] parts = THEME_NAMES[i].split(" ");
+                text(c, parts[0], r.centerX(), r.bottom + dp(16), 11,
+                        sel ? fg() : subColor(), sel, Paint.Align.CENTER);
+                if (parts.length > 1)
+                    text(c, parts[1], r.centerX(), r.bottom + dp(29), 11,
+                            sel ? fg() : subColor(), sel, Paint.Align.CENTER);
+                hit(r, "theme-set:" + THEME_NAMES[i]);
+            }
+            return y + dp(92 * 2 + 34);
         }
 
         String remapSummary() {
@@ -1103,15 +1257,15 @@ public class MainActivity extends Activity {
                     new Object[]{"action", "Reset remapping", "Default", "remap-reset"};
             y = section(c, x, w, y, "TOUCH BUTTONS", rows);
             RectF back = new RectF(x, y, x + w, y + dp(52));
-            rrect(c, back, 26, WHITE);
+            rrect(c, back, 26, fg());
             text(c, "Back to Settings", back.centerX(), back.centerY() + dp(5.5f),
-                    15.5f, BLACK, true, Paint.Align.CENTER);
+                    15.5f, primaryFg(), true, Paint.Align.CENTER);
             hit(back, "tab:2");
             return y + dp(52 + 24);
         }
 
         float section(Canvas c, float x, float w, float y, String name, Object[][] rows) {
-            text(c, name, x + dp(4), y + dp(14), 12, SUB, true, Paint.Align.LEFT);
+            text(c, name, x + dp(4), y + dp(14), 12, subColor(), true, Paint.Align.LEFT);
             y += dp(24);
             float rowH = dp(54);
             float total = 0;
@@ -1125,12 +1279,13 @@ public class MainActivity extends Activity {
                 // Shrink long labels so they never collide with the value.
                 p.setTextSize(dp(16.5f));
                 float labelSize = p.measureText(label) > w * 0.58f ? 14.5f : 16.5f;
-                text(c, label, x + dp(20), ry + dp(34), labelSize, WHITE, false, Paint.Align.LEFT);
+                text(c, label, x + dp(20), ry + dp(34), labelSize, fg(), false, Paint.Align.LEFT);
                 if (type.equals("value") || type.equals("valueInt") || type.equals("info")
                         || type.equals("action")) {
                     boolean tappable = !type.equals("info");
                     text(c, (String) r[2], x + w - dp(tappable ? 42 : 20),
-                            ry + dp(34), 15, SUB, false, Paint.Align.RIGHT);
+                            ry + dp(34), fitSize((String) r[2], 15, w * 0.42f),
+                            subColor(), false, Paint.Align.RIGHT);
                     if (tappable) {
                         chevron(c, x + w - dp(24), ry + dp(28));
                         String act = type.equals("action") ? (String) r[3]
@@ -1139,27 +1294,27 @@ public class MainActivity extends Activity {
                     }
                 } else if (type.equals("toggle")) {
                     if (r[2] != null)
-                        text(c, (String) r[2], x + w - dp(88), ry + dp(34), 13.5f, SUB,
+                        text(c, (String) r[2], x + w - dp(88), ry + dp(34), 13.5f, subColor(),
                                 false, Paint.Align.RIGHT);
                     drawToggle(c, x + w - dp(74), ry + dp(11), (Boolean) r[4]);
                     hit(new RectF(x, ry, x + w, ry + h), "toggle:" + r[3]);
                 } else if (type.equals("slider")) {
-                    text(c, (String) r[2], x + w - dp(20), ry + dp(34), 15, SUB,
+                    text(c, (String) r[2], x + w - dp(20), ry + dp(34), 15, subColor(),
                             false, Paint.Align.RIGHT);
                     float min = (Integer) r[4], max = (Integer) r[5], val = (Integer) r[6];
                     RectF track = new RectF(x + dp(20), ry + dp(52), x + w - dp(20), ry + dp(57));
-                    rrect(c, track, 2.5f, 0xFF333B46);
+                    rrect(c, track, 2.5f, lineColor());
                     float frac = (val - min) / (max - min);
                     rrect(c, new RectF(track.left, track.top,
-                            track.left + track.width() * frac, track.bottom), 2.5f, BLUE);
-                    p.setStyle(Paint.Style.FILL); p.setColor(WHITE);
+                            track.left + track.width() * frac, track.bottom), 2.5f, accentColor());
+                    p.setStyle(Paint.Style.FILL); p.setColor(fg());
                     c.drawCircle(track.left + track.width() * frac, track.centerY(), dp(11), p);
                     hits.add(new Object[]{new RectF(x, ry + dp(38), x + w, ry + h),
                             "slider:" + r[3] + ":" + (int) min + ":" + (int) max});
                 }
                 ry += h;
                 if (i < rows.length - 1) {
-                    p.setStyle(Paint.Style.FILL); p.setColor(LINE);
+                    p.setStyle(Paint.Style.FILL); p.setColor(lineColor());
                     c.drawRect(x + dp(20), ry, x + w - dp(20), ry + dp(1), p);
                 }
             }
@@ -1207,6 +1362,7 @@ public class MainActivity extends Activity {
             {"turbo", "Turbo", "Holding a button repeats it rapidly. Default: off."},
             {"auto_hide_controls", "Auto-hide with controller", "Hides touch buttons when a real controller is connected. Tap to bring them back. Default: on."},
             {"open-remap", "Button remapping", "Change what each touch button sends. Tap a row there to cycle its target."},
+            {"open-editor", "Controls editor", "Drag buttons where you want them, size and opacity live, save profiles. Applies in game instantly."},
             {"game_audio", "Game audio", "Stream the PS5 game sound to this device. Default: on, stereo."},
             {"game_volume", "Game volume", "Game sound level on this device. Default: 100%."},
             {"mic", "Microphone", "Your mic for app voice chat. It cannot inject into PS5 games or parties. Default: on."},
@@ -1227,7 +1383,8 @@ public class MainActivity extends Activity {
             {"pip", "Picture in picture", "Shrink the stream to a floating window when you leave the app. Default: on."},
             {"recording", "Recording", "Record the stream on this device. Shows a REC dot in game. Default: off."},
             {"clips", "Clips", "Allow saving short clips from the stream. Default: on."},
-            {"theme", "Theme", "App colors: Dark, PS Blue, or pure Black. Default: Dark."},
+            {"theme", "Theme", "PlayStation app appearances: Match Device, Dark, Light, Starlight Blue, Nova Pink, Cosmic Red, Galactic Purple, Midnight Black. Default: Dark."},
+            {"button_style", "Button style", "Touch button look: Feathered (current), Plain, Dark Glass, Outline, or Solid Soft. Geometry never changes. Default: Feathered."},
             {"notifications", "Notifications", "Alerts for guest requests and stream events. Default: on."},
             {"keep_screen_on", "Keep screen on in stream", "Stops the screen sleeping while you play. Default: on."},
             {"best-defaults", "Best defaults preset", "Applies the recommended best-quality values everywhere at once."},
@@ -1296,9 +1453,9 @@ public class MainActivity extends Activity {
         void drawTabBar(Canvas c) {
             float h = dp(78), y = getHeight() - h;
             p.setStyle(Paint.Style.FILL);
-            p.setColor(settings.theme().equals("PS Blue") ? 0xFF081E3D : 0xFF0A0D11);
+            p.setColor(tabBgColor());
             c.drawRect(0, y, getWidth(), getHeight(), p);
-            p.setColor(LINE); c.drawRect(0, y, getWidth(), y + dp(1), p);
+            p.setColor(lineColor()); c.drawRect(0, y, getWidth(), y + dp(1), p);
             String[] labels = {"Connect", "Join", "Host"};
             Bitmap[] icons = {tabPlay, tabSearch, tabSocial};
             int[] screens = {0, 1, 5};
@@ -1316,10 +1473,10 @@ public class MainActivity extends Activity {
                 if (selected) {
                     float half = Math.min(dp(46), tw / 2 - dp(8));
                     rrect(c, new RectF(cx - half, y + dp(8), cx + half, y + dp(62)),
-                            18, card2Color());
+                            18, tabPillColor());
                 }
-                int col = selected ? lerpColor(SUB, WHITE, colorT)
-                        : i == tabPrevIndex ? lerpColor(WHITE, SUB, colorT) : SUB;
+                int col = selected ? lerpColor(subColor(), fg(), colorT)
+                        : i == tabPrevIndex ? lerpColor(fg(), subColor(), colorT) : subColor();
                 drawIcon(c, icons[i], cx, y + dp(27),
                         i == 0 ? 34 : i == 2 ? 32 : 27, col);
                 text(c, labels[i], cx, y + dp(57), 12, col, selected,
@@ -1331,7 +1488,7 @@ public class MainActivity extends Activity {
 
         void drawKeypad(Canvas c) {
             float h = dp(300), y = getHeight() - h;
-            p.setStyle(Paint.Style.FILL); p.setColor(0xFF0D1015);
+            p.setStyle(Paint.Style.FILL); p.setColor(tabBgColor());
             c.drawRect(0, y, getWidth(), getHeight(), p);
             String[][] keys = {{"1","2","3"},{"4","5","6"},{"7","8","9"},{"","0","⌫"}};
             float kw = getWidth() / 3f, kh = dp(62);
@@ -1342,13 +1499,13 @@ public class MainActivity extends Activity {
                     RectF b = new RectF(kw * col + dp(10), y + dp(12) + r * kh,
                             kw * (col + 1) - dp(10), y + dp(12) + r * kh + kh - dp(10));
                     rrect(c, b, 14, card2Color());
-                    text(c, k, b.centerX(), b.centerY() + dp(9), 26, WHITE, false, Paint.Align.CENTER);
+                    text(c, k, b.centerX(), b.centerY() + dp(9), 26, fg(), false, Paint.Align.CENTER);
                     hit(b, "key:" + k);
                 }
             RectF done = new RectF(dp(22), y + dp(12) + 4 * kh, getWidth() - dp(22),
                     y + dp(12) + 4 * kh + dp(40));
-            rrect(c, done, 20, WHITE);
-            text(c, "Done", done.centerX(), done.centerY() + dp(6), 16, BLACK, true, Paint.Align.CENTER);
+            rrect(c, done, 20, fg());
+            text(c, "Done", done.centerX(), done.centerY() + dp(6), 16, primaryFg(), true, Paint.Align.CENTER);
             hit(done, "key:done");
         }
 
@@ -1403,8 +1560,10 @@ public class MainActivity extends Activity {
             for (Object[] d : defs) {
                 float fx = (Float) d[1];
                 if (mirror) fx = 1f - fx;
-                l.add(new Ctrl((String) d[0], st.left + w * fx,
-                        st.top + h * (Float) d[2], dp((Float) d[3]), dp((Float) d[4])));
+                String nm = (String) d[0];
+                l.add(new Ctrl(nm, st.left + w * fx + dp(settings.ctrlDx(nm)),
+                        st.top + h * (Float) d[2] + dp(settings.ctrlDy(nm)),
+                        dp((Float) d[3]), dp((Float) d[4])));
             }
             // D-pad center level with face diamond center (fy 0.56),
             // petals at equal cardinal radius, symmetrical.
@@ -1413,16 +1572,16 @@ public class MainActivity extends Activity {
             // half-size 24->28dp and offset 26->27dp, width unchanged,
             // so outer ends reach further while the center gap stays.
             float dOff = dp(27);
-            l.add(new Ctrl("DUp", dCx, dCy - dOff, dp(20), dp(28)));
-            l.add(new Ctrl("DDown", dCx, dCy + dOff, dp(20), dp(28)));
-            l.add(new Ctrl("DLeft", dCx - dOff, dCy, dp(28), dp(20)));
-            l.add(new Ctrl("DRight", dCx + dOff, dCy, dp(28), dp(20)));
+            l.add(new Ctrl("DUp", dCx + dp(settings.ctrlDx("DUp")), dCy - dOff + dp(settings.ctrlDy("DUp")), dp(20), dp(28)));
+            l.add(new Ctrl("DDown", dCx + dp(settings.ctrlDx("DDown")), dCy + dOff + dp(settings.ctrlDy("DDown")), dp(20), dp(28)));
+            l.add(new Ctrl("DLeft", dCx - dOff + dp(settings.ctrlDx("DLeft")), dCy + dp(settings.ctrlDy("DLeft")), dp(28), dp(20)));
+            l.add(new Ctrl("DRight", dCx + dOff + dp(settings.ctrlDx("DRight")), dCy + dp(settings.ctrlDy("DRight")), dp(28), dp(20)));
             float fCx = st.left + w * (mirror ? 0.125f : 0.875f), fCy = st.top + h * 0.56f;
             float fOffX = dp(36), fOffY = dp(40);
-            l.add(new Ctrl("Triangle", fCx, fCy - fOffY, dp(22), dp(22)));
-            l.add(new Ctrl("Square", fCx - fOffX, fCy, dp(22), dp(22)));
-            l.add(new Ctrl("Circle", fCx + fOffX, fCy, dp(22), dp(22)));
-            l.add(new Ctrl("Cross", fCx, fCy + fOffY, dp(22), dp(22)));
+            l.add(new Ctrl("Triangle", fCx + dp(settings.ctrlDx("Triangle")), fCy - fOffY + dp(settings.ctrlDy("Triangle")), dp(22), dp(22)));
+            l.add(new Ctrl("Square", fCx - fOffX + dp(settings.ctrlDx("Square")), fCy + dp(settings.ctrlDy("Square")), dp(22), dp(22)));
+            l.add(new Ctrl("Circle", fCx + fOffX + dp(settings.ctrlDx("Circle")), fCy + dp(settings.ctrlDy("Circle")), dp(22), dp(22)));
+            l.add(new Ctrl("Cross", fCx + dp(settings.ctrlDx("Cross")), fCy + fOffY + dp(settings.ctrlDy("Cross")), dp(22), dp(22)));
             return l;
         }
 
@@ -1433,27 +1592,90 @@ public class MainActivity extends Activity {
             float base = settings.opacityPct() / 100f; // 0.55 default
             return Math.min(1f, base * (pr ? 1.5f : 1f));
         }
+        // Button style presets (user 2026-12-29). Geometry is
+        // identical in every style; only fill/edge change.
+        // Feathered = current reference style (default).
+        String buttonStyle() { return settings.buttonStyle(); }
+        // Style colors derive from the theme so presets never look
+        // out of place (user 2026-12-29): fill tint = accent mixed
+        // toward white, edge = near-white with a hint of accent,
+        // dark glass = theme card color.
+        int mixColor(int a, int b, float t) {
+            return Color.rgb(
+                Math.round(Color.red(a) + (Color.red(b) - Color.red(a)) * t),
+                Math.round(Color.green(a) + (Color.green(b) - Color.green(a)) * t),
+                Math.round(Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t));
+        }
+        int styleFillRgb() { return mixColor(accentColor(), WHITE, 0.72f); }
+        int styleEdgeRgb() { return mixColor(accentColor(), WHITE, 0.88f); }
+        int withAlpha(int rgb, int alpha) {
+            return Color.argb(alpha, Color.red(rgb), Color.green(rgb), Color.blue(rgb));
+        }
         void glossFillPaint(RectF bounds, boolean pr, float extraWhite) {
-            // Plain flat translucent fill. No gradient, no reflection.
             float a = glossAlpha(pr);
-            int alpha = Math.round(255 * Math.min(1f, a * 0.24f + extraWhite));
             p.setStyle(Paint.Style.FILL);
             p.setShader(null);
-            p.setColor(Color.argb(alpha, 205, 225, 250));
+            switch (buttonStyle()) {
+                case "Plain":
+                    p.setColor(withAlpha(styleFillRgb(), Math.round(255 * Math.min(1f,
+                            a * 0.38f + extraWhite))));
+                    break;
+                case "Dark Glass":
+                    p.setColor(withAlpha(mixColor(cardColor(), BLACK, 0.35f),
+                            Math.round(255 * Math.min(1f, a * 0.78f + extraWhite))));
+                    break;
+                case "Outline":
+                    p.setColor(withAlpha(styleFillRgb(), Math.round(255 * Math.min(1f,
+                            a * 0.08f + extraWhite))));
+                    break;
+                case "Solid Soft":
+                    p.setColor(withAlpha(mixColor(accentColor(), WHITE, 0.62f),
+                            Math.round(255 * Math.min(1f, a * 0.85f + extraWhite))));
+                    break;
+                default: // Feathered
+                    p.setColor(withAlpha(styleFillRgb(), Math.round(255 * Math.min(1f,
+                            a * 0.24f + extraWhite))));
+            }
         }
         void glossEdge(Canvas c, Path path, boolean pr) {
-            // Soft feathered white edge like the reference: layered
-            // translucent strokes, no hard outline, no reflection.
             p.setShader(null); p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(dp(6f));
-            p.setColor(Color.argb(pr ? 45 : 28, 255, 255, 255));
-            c.drawPath(path, p);
-            p.setStrokeWidth(dp(3.5f));
-            p.setColor(Color.argb(pr ? 80 : 55, 255, 255, 255));
-            c.drawPath(path, p);
-            p.setStrokeWidth(dp(1.6f));
-            p.setColor(Color.argb(pr ? 220 : 175, 255, 255, 255));
-            c.drawPath(path, p);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            switch (buttonStyle()) {
+                case "Plain":
+                    p.setStrokeWidth(dp(1.4f));
+                    p.setColor(withAlpha(styleEdgeRgb(), pr ? 240 : 205));
+                    c.drawPath(path, p);
+                    break;
+                case "Dark Glass":
+                    p.setStrokeWidth(dp(3f));
+                    p.setColor(withAlpha(styleEdgeRgb(), pr ? 60 : 36));
+                    c.drawPath(path, p);
+                    p.setStrokeWidth(dp(1.2f));
+                    p.setColor(withAlpha(styleEdgeRgb(), pr ? 225 : 170));
+                    c.drawPath(path, p);
+                    break;
+                case "Outline":
+                    p.setStrokeWidth(dp(2.2f));
+                    p.setColor(withAlpha(styleEdgeRgb(), pr ? 255 : 232));
+                    c.drawPath(path, p);
+                    break;
+                case "Solid Soft":
+                    p.setStrokeWidth(dp(1f));
+                    p.setColor(withAlpha(styleEdgeRgb(), pr ? 160 : 110));
+                    c.drawPath(path, p);
+                    break;
+                default: // Feathered: soft layered edge, no reflection
+                    p.setStrokeWidth(dp(6f));
+                    p.setColor(withAlpha(styleEdgeRgb(), pr ? 45 : 28));
+                    c.drawPath(path, p);
+                    p.setStrokeWidth(dp(3.5f));
+                    p.setColor(withAlpha(styleEdgeRgb(), pr ? 80 : 55));
+                    c.drawPath(path, p);
+                    p.setStrokeWidth(dp(1.6f));
+                    p.setColor(withAlpha(styleEdgeRgb(), pr ? 220 : 175));
+                    c.drawPath(path, p);
+            }
+            p.setStrokeJoin(Paint.Join.MITER);
         }
         void glossRoundRect(Canvas c, RectF r, float rad, boolean pr) {
             Path path = new Path();
@@ -1493,7 +1715,7 @@ public class MainActivity extends Activity {
                     ? st : new RectF(0, 0, getWidth(), getHeight());
             // Placeholder backdrop: dark gradient art, NOT a live stream.
             p.setShader(new LinearGradient(pic.left, pic.top, pic.right, pic.bottom,
-                    new int[]{0xFF0A1E33, 0xFF0C3B3E, 0xFF0A2E22}, null, Shader.TileMode.CLAMP));
+                    artGradient(), null, Shader.TileMode.CLAMP));
             c.drawRect(pic, p);
             p.setShader(null);
             for (int i = 0; i < 3; i++) {
@@ -1598,16 +1820,20 @@ public class MainActivity extends Activity {
                     Path petal = petalPath(ct);
                     glossFillPaint(r, pr, 0f);
                     c.drawPath(petal, p);
-                    p.setShader(null); p.setStyle(Paint.Style.STROKE);
-                    p.setStrokeJoin(Paint.Join.ROUND);
-                    float[][] feather = {{7f, 20}, {4.5f, 36}, {2.6f, 58}, {1.3f, 92}};
-                    for (float[] f : feather) {
-                        p.setStrokeWidth(dp(f[0]));
-                        p.setColor(Color.argb(Math.round(f[1] * (pr ? 1.7f : 1f)),
-                                255, 255, 255));
-                        c.drawPath(petal, p);
+                    if (buttonStyle().equals("Feathered")) {
+                        p.setShader(null); p.setStyle(Paint.Style.STROKE);
+                        p.setStrokeJoin(Paint.Join.ROUND);
+                        float[][] feather = {{7f, 20}, {4.5f, 36}, {2.6f, 58}, {1.3f, 92}};
+                        for (float[] f : feather) {
+                            p.setStrokeWidth(dp(f[0]));
+                            p.setColor(withAlpha(styleEdgeRgb(),
+                                    Math.round(f[1] * (pr ? 1.7f : 1f))));
+                            c.drawPath(petal, p);
+                        }
+                        p.setStrokeJoin(Paint.Join.MITER);
+                    } else {
+                        glossEdge(c, petal, pr);
                     }
-                    p.setStrokeJoin(Paint.Join.MITER);
                     // Little DualSense D-pad arrow: short, wide,
                     // filled triangle at the outer end of the petal,
                     // pointing its direction (2026-12-29). Center
@@ -1757,9 +1983,224 @@ public class MainActivity extends Activity {
             return new float[]{ct.cx + rx * ct.hw, ct.cy + ry * ct.hh};
         }
 
+        // ---------- Controls editor ----------
+        // Drag any button to move it (offset persisted in dp and
+        // applied in gameplay), size + opacity sliders preview
+        // live, remap, reset, and 3 save/load profiles.
+        String editorDrag = null;
+        float editorDragOffX = 0, editorDragOffY = 0;
+        String editorSlider = null;
+        String editorMsg = null;
+        static final String[] EDITOR_BUTTONS = {"L2","L1","R1","R2","Share",
+                "Options","Touchpad","LStick","RStick","PS","Mute","DUp",
+                "DDown","DLeft","DRight","Triangle","Square","Circle","Cross"};
+
+        void drawEditor(Canvas c) {
+            RectF st = stage();
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFF000000);
+            c.drawRect(0, 0, getWidth(), getHeight(), p);
+            p.setShader(new LinearGradient(st.left, st.top, st.right, st.bottom,
+                    artGradient(), null, Shader.TileMode.CLAMP));
+            c.drawRect(st, p); p.setShader(null);
+            for (int i = 0; i < 3; i++) {
+                Path rp = new Path();
+                float base = st.top + st.height() * (0.45f + i * 0.18f);
+                rp.moveTo(st.left, st.bottom);
+                for (int k = 0; k <= 8; k++)
+                    rp.lineTo(st.left + st.width() * k / 8f,
+                            base + (float) Math.sin(k * 1.4 + i * 2.0) * dp(18));
+                rp.lineTo(st.right, st.bottom); rp.close();
+                p.setColor(new int[]{0x55000000, 0x77000000, 0x99000000}[i]);
+                c.drawPath(rp, p);
+            }
+            for (Ctrl ct : controls()) {
+                drawCtrl(c, ct);
+                if (ct.name.equals(editorDrag)) {
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.6f));
+                    p.setColor(accentColor());
+                    c.drawRoundRect(new RectF(ct.cx - ct.hw - dp(5), ct.cy - ct.hh - dp(5),
+                            ct.cx + ct.hw + dp(5), ct.cy + ct.hh + dp(5)), dp(10), dp(10), p);
+                }
+            }
+            // Editor chrome: translucent dark bars, no outlines.
+            float barH = dp(46);
+            rrect(c, new RectF(st.left + dp(14), st.top + dp(40),
+                    st.right - dp(14), st.top + dp(40) + barH), 16, 0xCC111418);
+            text(c, "Controls editor — drag buttons", st.left + dp(30),
+                    st.top + dp(40) + barH / 2 + dp(5), 14, WHITE, true, Paint.Align.LEFT);
+            editorSlider(c, "Size", settings.controlSizePct(), 70, 130,
+                    st.centerX() - dp(190), st.top + dp(40) + barH / 2, dp(150));
+            editorSlider(c, "Opacity", settings.opacityPct(), 20, 100,
+                    st.centerX() + dp(30), st.top + dp(40) + barH / 2, dp(150));
+            // Bottom bar: Done / Remap / Reset / profiles
+            float by = st.bottom - dp(40) - barH;
+            rrect(c, new RectF(st.left + dp(14), by, st.right - dp(14), by + barH), 16, 0xCC111418);
+            String[][] btns = {{"Done","done"},{"Remap","remap"},{"Reset","reset"},
+                    {"Save 1","save:1"},{"Save 2","save:2"},{"Save 3","save:3"},
+                    {"Load 1","load:1"},{"Load 2","load:2"},{"Load 3","load:3"}};
+            float bw = (st.width() - dp(28) - dp(16) - (btns.length - 1) * dp(8)) / btns.length;
+            for (int i = 0; i < btns.length; i++) {
+                RectF b = new RectF(st.left + dp(22) + i * (bw + dp(8)), by + dp(7),
+                        st.left + dp(22) + i * (bw + dp(8)) + bw, by + barH - dp(7));
+                boolean done = btns[i][1].equals("done");
+                rrect(c, b, 12, done ? WHITE : 0xFF232A33);
+                text(c, btns[i][0], b.centerX(), b.centerY() + dp(4.5f), 12.5f,
+                        done ? BLACK : WHITE, true, Paint.Align.CENTER);
+                hit(b, "editor:" + btns[i][1]);
+            }
+            if (editorMsg != null) {
+                p.setTextSize(dp(12));
+                float lw = p.measureText(editorMsg) + dp(28);
+                RectF lp = new RectF(st.centerX() - lw / 2, st.top + st.height() * 0.34f,
+                        st.centerX() + lw / 2, st.top + st.height() * 0.34f + dp(26));
+                rrect(c, lp, 13, 0xD9111418);
+                text(c, editorMsg, st.centerX(), lp.centerY() + dp(4.5f), 12,
+                        WHITE, false, Paint.Align.CENTER);
+            }
+        }
+
+        void editorSlider(Canvas c, String label, int val, int min, int max,
+                          float x, float cy, float w) {
+            text(c, label + " " + val + "%", x, cy - dp(10), 11.5f, WHITE,
+                    true, Paint.Align.LEFT);
+            RectF track = new RectF(x, cy + dp(4), x + w, cy + dp(9));
+            rrect(c, track, 2.5f, 0xFF333B46);
+            float frac = (val - min) / (float) (max - min);
+            rrect(c, new RectF(track.left, track.top,
+                    track.left + track.width() * frac, track.bottom), 2.5f, accentColor());
+            p.setStyle(Paint.Style.FILL); p.setColor(WHITE);
+            c.drawCircle(track.left + track.width() * frac, track.centerY(), dp(9), p);
+            hit(new RectF(x - dp(8), cy - dp(20), x + w + dp(8), cy + dp(20)),
+                    "editor-slider:" + label.toLowerCase() + ":" + min + ":" + max
+                            + ":" + Math.round(x) + ":" + Math.round(w));
+        }
+
+        String serializeProfile() {
+            StringBuilder sb = new StringBuilder();
+            sb.append(settings.controlSizePct()).append(';')
+              .append(settings.opacityPct()).append(';')
+              .append(settings.buttonStyle()).append(';')
+              .append(settings.layout());
+            for (String n : EDITOR_BUTTONS)
+                sb.append(';').append(n).append('=')
+                  .append(settings.ctrlDx(n)).append(',')
+                  .append(settings.ctrlDy(n));
+            return sb.toString();
+        }
+        void applyProfile(String data) {
+            if (data == null || data.isEmpty()) { editorMsg = "That profile slot is empty"; return; }
+            try {
+                String[] parts = data.split(";");
+                settings.put("control_size", Integer.parseInt(parts[0]));
+                settings.put("opacity", Integer.parseInt(parts[1]));
+                settings.put("button_style", parts[2]);
+                settings.put("layout", parts[3]);
+                for (int i = 4; i < parts.length; i++) {
+                    String[] kv = parts[i].split("=");
+                    String[] xy = kv[1].split(",");
+                    settings.setCtrlOffset(kv[0], Float.parseFloat(xy[0]),
+                            Float.parseFloat(xy[1]));
+                }
+                editorMsg = "Profile loaded";
+            } catch (Exception e) { editorMsg = "Profile could not be read"; }
+        }
+        void resetEditorLayout() {
+            for (String n : EDITOR_BUTTONS) settings.setCtrlOffset(n, 0f, 0f);
+            settings.put("control_size", 100);
+            settings.put("opacity", 55);
+            editorMsg = "Layout reset";
+        }
+
+        boolean editorTouch(MotionEvent e) {
+            int act = e.getActionMasked();
+            float x = e.getX(), y = e.getY();
+            if (act == MotionEvent.ACTION_DOWN) {
+                for (int i = hits.size() - 1; i >= 0; i--) {
+                    RectF r = (RectF) hits.get(i)[0];
+                    String a = (String) hits.get(i)[1];
+                    if (!r.contains(x, y)) continue;
+                    if (a.startsWith("editor-slider:")) {
+                        editorSlider = a;
+                        applyEditorSlider(x);
+                        return true;
+                    }
+                    if (a.startsWith("editor:")) {
+                        String cmd = a.substring(7);
+                        haptic();
+                        if (cmd.equals("done")) { settingsCategory = 2; showScreen(2); }
+                        else if (cmd.equals("remap")) showScreen(4);
+                        else if (cmd.equals("reset")) resetEditorLayout();
+                        else if (cmd.startsWith("save:")) {
+                            settings.put("ctrl_profile_" + cmd.substring(5), serializeProfile());
+                            editorMsg = "Saved profile " + cmd.substring(5);
+                        } else if (cmd.startsWith("load:")) {
+                            applyProfile(settings.str("ctrl_profile_" + cmd.substring(5), ""));
+                        }
+                        invalidate();
+                        return true;
+                    }
+                }
+                List<Ctrl> ctrls = controls();
+                for (int i = ctrls.size() - 1; i >= 0; i--) {
+                    Ctrl ct = ctrls.get(i);
+                    if (ct.contains(x, y)) {
+                        editorDrag = ct.name;
+                        editorDragOffX = x - ct.cx;
+                        editorDragOffY = y - ct.cy;
+                        editorMsg = ct.name;
+                        haptic();
+                        invalidate();
+                        return true;
+                    }
+                }
+                return true;
+            }
+            if (act == MotionEvent.ACTION_MOVE) {
+                if (editorSlider != null) { applyEditorSlider(x); return true; }
+                if (editorDrag != null) {
+                    // New center = touch - grab offset; offset stored
+                    // relative to the button's default center.
+                    float baseCx = 0, baseCy = 0;
+                    float curDx = settings.ctrlDx(editorDrag);
+                    float curDy = settings.ctrlDy(editorDrag);
+                    for (Ctrl ct : controls())
+                        if (ct.name.equals(editorDrag)) {
+                            baseCx = ct.cx - dp(curDx);
+                            baseCy = ct.cy - dp(curDy);
+                        }
+                    float ndx = (x - editorDragOffX - baseCx) / u;
+                    float ndy = (y - editorDragOffY - baseCy) / u;
+                    ndx = clamp(ndx, -160f, 160f);
+                    ndy = clamp(ndy, -110f, 110f);
+                    settings.setCtrlOffset(editorDrag, ndx, ndy);
+                    invalidate();
+                }
+                return true;
+            }
+            if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                if (editorDrag != null) editorMsg = editorDrag + " saved";
+                editorDrag = null;
+                editorSlider = null;
+                invalidate();
+                return true;
+            }
+            return true;
+        }
+
+        void applyEditorSlider(float x) {
+            String[] parts = editorSlider.split(":");
+            String key = parts[1].equals("size") ? "control_size" : "opacity";
+            float min = Float.parseFloat(parts[2]), max = Float.parseFloat(parts[3]);
+            float sx = Float.parseFloat(parts[4]), sw = Float.parseFloat(parts[5]);
+            float frac = clamp((x - sx) / sw, 0f, 1f);
+            settings.put(key, Math.round(min + frac * (max - min)));
+            invalidate();
+        }
+
         // ---------- Touch ----------
         @Override public boolean onTouchEvent(MotionEvent e) {
             if (screen == 3) return gameplayTouch(e);
+            if (screen == 6) return editorTouch(e);
             int act = e.getActionMasked();
             float x = e.getX(), y = e.getY();
             if (act == MotionEvent.ACTION_DOWN) {
@@ -2080,6 +2521,11 @@ public class MainActivity extends Activity {
             } else if (a.startsWith("cycle:")) {
                 cycleSetting(a.substring(6));
                 invalidate();
+            } else if (a.startsWith("theme-set:")) {
+                settings.put("theme", a.substring(10));
+                invalidate();
+            } else if (a.equals("open-editor")) {
+                showScreen(6);
             } else if (a.equals("open-remap")) {
                 showScreen(4);
             } else if (a.startsWith("remap:")) {
@@ -2154,7 +2600,9 @@ public class MainActivity extends Activity {
                 case "idle_kick":
                     settings.put(key, next(new String[]{"Off", "5 min", "10 min", "30 min"}, settings.idleKick())); break;
                 case "theme":
-                    settings.put(key, next(new String[]{"Dark", "PS Blue", "Black"}, settings.theme())); break;
+                    settings.put(key, next(THEME_NAMES, settings.theme())); break;
+                case "button_style":
+                    settings.put(key, next(BUTTON_STYLES, settings.buttonStyle())); break;
             }
         }
 
