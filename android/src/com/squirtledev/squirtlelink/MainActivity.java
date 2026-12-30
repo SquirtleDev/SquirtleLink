@@ -119,6 +119,7 @@ public class MainActivity extends Activity {
         // copied verbatim): ps-logo 2048x1584, icons 288x288 RGBA white
         // glyphs on transparent, tab_social 1152x1152. No invented icons.
         psLogo = loadAsset("ps-logo.png");
+        // Pre-v1.0.10 actual extracted PS gear asset, verbatim.
         iconGear = loadAsset("icon_gear.png");
         iconHeadset = loadAsset("icon_headset.png");
         iconBell = loadAsset("icon_bell.png");
@@ -172,8 +173,17 @@ public class MainActivity extends Activity {
             String[] h = LinkView.HELP.get(intent.getStringExtra("help"));
             if (h != null) view.post(() -> showHelp(h[0], h[1]));
         }
-        if (intent.hasExtra("animfreeze"))
+        if (intent.hasExtra("animfreeze")) {
             view.animFreezeMs = intent.getIntExtra("animfreeze", -1);
+            // QA freeze must NEVER stick two screens on screen
+            // (user hit this live): auto-clear after 2.5 s.
+            if (view.animFreezeMs >= 0)
+                view.postDelayed(() -> {
+                    view.animFreezeMs = -1;
+                    view.animFromScreen = -1;
+                    view.invalidate();
+                }, 2500);
+        }
         if (intent.hasExtra("screen")) showScreen(intent.getIntExtra("screen", 0));
         if (intent.hasExtra("tab")) showTabScreen(intent.getIntExtra("tab", 0));
         if (intent.hasExtra("settingscat")) {
@@ -190,6 +200,8 @@ public class MainActivity extends Activity {
     }
 
     void showScreen(int s) {
+        // Direct navigation kills any in-flight transition overlay.
+        if (view != null && view.animFreezeMs < 0) view.animFromScreen = -1;
         screen = s;
         keypadOpen = false;
         if (view != null) view.scrollY = 0; // every screen starts at top
@@ -224,13 +236,24 @@ public class MainActivity extends Activity {
         if (s == screen || screen == 3 || s == 3) { showScreen(s); return; }
         int from = tabIndexForScreen(screen), to = tabIndexForScreen(s);
         if (from < 0 || to < 0) { showScreen(s); return; }
-        view.animFromScreen = screen;
-        view.animFromScroll = view.scrollY;
+        int fromScreen = screen;
+        float fromScroll = view.scrollY;
+        showScreen(s);
+        view.animFromScreen = fromScreen;
+        view.animFromScroll = fromScroll;
         view.animDir = to > from ? 1 : -1;
         view.animStartMs = System.currentTimeMillis();
         view.tabPrevIndex = from;
         view.tabAnimStartMs = view.animStartMs;
-        showScreen(s);
+        view.postInvalidateOnAnimation();
+        // Watchdog: transition overlay dies even if a frame is dropped.
+        view.postDelayed(() -> {
+            if (view.animFreezeMs < 0
+                    && System.currentTimeMillis() - view.animStartMs >= LinkView.TAB_ANIM_MS) {
+                view.animFromScreen = -1;
+                view.invalidate();
+            }
+        }, LinkView.TAB_ANIM_MS + 120);
     }
 
     /** Settings category push/pop, PS-app style: same slide/fade
@@ -243,6 +266,7 @@ public class MainActivity extends Activity {
         view.animFromScroll = view.scrollY;
         view.animDir = cat >= 0 ? 1 : -1;
         view.animStartMs = System.currentTimeMillis();
+        view.postInvalidateOnAnimation();
         settingsCategory = cat;
         view.scrollY = 0;
         view.invalidate();
@@ -292,7 +316,7 @@ public class MainActivity extends Activity {
                     // TODO: Moonlight core pairing/session start goes here.
                     // Until it lands we say so — never fake-connect.
                     Toast.makeText(this,
-                            "Host found. Stream core not integrated yet (v1.0.10 scaffold).",
+                            "Host found. Stream core not integrated yet (v1.0.11 scaffold).",
                             Toast.LENGTH_LONG).show();
                 } else if (purpose == 2) {
                     hostingMessage = "PS5 found, but the Squirtle Link host "
@@ -351,7 +375,7 @@ public class MainActivity extends Activity {
             if (!joinConnecting) return;
             joinConnecting = false;
             joinMessage = "Couldn't reach the host. Guest broker isn't "
-                    + "integrated in v1.0.10 yet — code and permission are saved.";
+                    + "integrated in v1.0.11 yet — code and permission are saved.";
             view.invalidate();
         }, 3500);
     }
@@ -393,7 +417,7 @@ public class MainActivity extends Activity {
         float animFromScroll = 0;
         long animStartMs = 0, tabAnimStartMs = 0;
         int animFreezeMs = -1; // QA hook: freeze transition at this ms
-        static final long TAB_ANIM_MS = 400;
+        static final long TAB_ANIM_MS = 360;
         // 3-finger tap to leave gameplay (user 2026-12-29). PS button
         // also still goes home (user choice, unchanged).
         final Map<Integer, Long> pointerDownAt = new HashMap<>();
@@ -414,16 +438,22 @@ public class MainActivity extends Activity {
         static final String[] THEME_NAMES = {"Match Device", "Dark", "Light",
                 "Starlight Blue", "Nova Pink", "Cosmic Red",
                 "Galactic Purple", "Midnight Black"};
+        // Exact Station frame-sampled PS palettes (Core.swift pass 11/29,
+        // Android pass 14): bg, card, card2(segSel), sub, tabBg, tabPill,
+        // accent(radio), line(field), tabOff(glyph), toggleOff.
         static final int[][] THEMES = {
-            null, // Match Device resolves to Dark/Light
-            {0xFF121314,0xFF1D1E20,0xFF2C2D33,0xFF9A9A9A,0xFF1F2024,0xFF303134,0xFF2E8CFF,0xFF2A2B2E},
-            {0xFFFFFFFF,0xFFF2F2F4,0xFFD8D8DE,0xFF666666,0xFFEDEDF0,0xFFD8D8DE,0xFF0578D5,0xFFE0E0E5},
-            {0xFF1B222C,0xFF252E3A,0xFF364355,0xFF9FB0C3,0xFF303B4A,0xFF424F63,0xFF0385BF,0xFF334052},
-            {0xFF281322,0xFF36202F,0xFF4A3042,0xFFC4A3B8,0xFF402A3B,0xFF54384D,0xFFE7005F,0xFF4A3042},
-            {0xFF1F121B,0xFF2C1C28,0xFF42303C,0xFFBFA3B4,0xFF382633,0xFF4C3545,0xFFA8003D,0xFF42303C},
-            {0xFF181520,0xFF242130,0xFF372F4D,0xFFACA6C4,0xFF302B42,0xFF423C59,0xFF7A5CFF,0xFF372F4D},
-            {0xFF000000,0xFF141416,0xFF22232A,0xFF8C8C8C,0xFF26272C,0xFF37383C,0xFF2E8CFF,0xFF26272C},
+            null,
+            {0xFF121314,0xFF1D1E20,0xFF2C2D33,0xFF9A9A9A,0xFF1F2024,0xFF303134,0xFFFFFFFF,0xFF232426,0xFFB2B2B2,0xFF595959},
+            {0xFFFFFFFF,0xFFF2F2F4,0xFFFFFFFF,0xFF666666,0xFFEDEDF0,0xFFD8D8DE,0xFF0578D5,0xFFEBEBEF,0xFF404040,0xFFC7C7CC},
+            {0xFF1B222C,0xFF252E3A,0xFF364355,0xFF9FB0C3,0xFF303B4A,0xFF424F63,0xFF0385BF,0xFF2B3542,0xFFC4D2E4,0xFF4A5A6E},
+            {0xFF281322,0xFF36202F,0xFF4A3042,0xFFC4A3B8,0xFF402A3B,0xFF54384D,0xFFE7005F,0xFF3D2838,0xFFDCC6D6,0xFF6B4A5E},
+            {0xFF1F121B,0xFF2C1C28,0xFF402B3B,0xFFBFA3B4,0xFF382633,0xFF4C3545,0xFFA8003D,0xFF342231,0xFFD8C4D2,0xFF63485A},
+            {0xFF181520,0xFF242130,0xFF372F4D,0xFFACA6C4,0xFF302B42,0xFF423C59,0xFF3818A9,0xFF2C273D,0xFFCCC6E4,0xFF554E73},
+            {0xFF000000,0xFF141416,0xFF22232A,0xFF8C8C8C,0xFF26272C,0xFF37383C,0xFFFFFFFF,0xFF1C1D22,0xFFC7C7C7,0xFF595959},
         };
+        // Vivid swatches sampled from real PS Appearance frames.
+        static final int[] THEME_SWATCH = {0xFF000000, 0xFF000000, 0xFFFFFFFF,
+                0xFF53BCF5, 0xFFEB3E99, 0xFFA91D4E, 0xFF472D96, 0xFF000000};
         int themeIdx() {
             String t = settings.theme();
             // Migrate pre-v1.0.10 names.
@@ -451,6 +481,8 @@ public class MainActivity extends Activity {
         int tabPillColor() { return palette()[5]; }
         int accentColor(){ return palette()[6]; }
         int lineColor()  { return palette()[7]; }
+        int tabOffColor(){ return palette()[8]; }
+        int toggleOffColor() { return palette()[9]; }
         int fg()         { return lightTheme() ? 0xFF000000 : WHITE; }
         int primaryBg()  { return fg(); }
         int primaryFg()  { return lightTheme() ? WHITE : BLACK; }
@@ -466,15 +498,8 @@ public class MainActivity extends Activity {
         /** Living Room PS5 / gameplay mountains artwork recolors
          *  with the theme (user 2026-12-29): 3 gradient stops. */
         int[] artGradient() {
-            switch (effectiveThemeIdx()) {
-                case 2: return new int[]{0xFF7FB8E8, 0xFF4FA8C9, 0xFF3E9B8A}; // Light sky
-                case 3: return new int[]{0xFF0B2A5E, 0xFF0E4D8C, 0xFF123B6E}; // Starlight Blue
-                case 4: return new int[]{0xFF4A1030, 0xFF7A1E4E, 0xFF3D1430}; // Nova Pink
-                case 5: return new int[]{0xFF3D0F1E, 0xFF6E1630, 0xFF2E1220}; // Cosmic Red
-                case 6: return new int[]{0xFF241447, 0xFF3D2680, 0xFF1E2A5E}; // Galactic Purple
-                case 7: return new int[]{0xFF0A0D14, 0xFF141A26, 0xFF0D121C}; // Midnight Black
-                default: return new int[]{0xFF0B2A4A, 0xFF0E4D5C, 0xFF123B2E}; // Dark
-            }
+            int[] pal = palette();
+            return new int[]{pal[4], pal[1], pal[0]};
         }
 
         /** Draw a real PS-app icon centered at (cx,cy), tinted, no box.
@@ -501,6 +526,30 @@ public class MainActivity extends Activity {
             c.drawBitmap(bmp, x, y, lp);
         }
 
+        /** PS-style slider: 6dp rounded track, filled portion in
+         *  foreground, 22dp white thumb with soft ring + accent core
+         *  while dragging. Track inset by thumb radius, no clipping. */
+        void drawSlider(Canvas c, RectF track, float frac, boolean active) {
+            float r = track.height() / 2f;
+            rrect(c, track, r / u, card2Color());
+            float fx = track.left + track.width() * clamp(frac, 0f, 1f);
+            if (fx > track.left + r)
+                rrect(c, new RectF(track.left, track.top, fx, track.bottom),
+                        r / u, fg());
+            float tr = dp(11);
+            p.setStyle(Paint.Style.FILL); p.setColor(0x33000000);
+            c.drawCircle(fx, track.centerY() + dp(1.5f), tr, p);
+            p.setColor(WHITE);
+            c.drawCircle(fx, track.centerY(), tr, p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1));
+            p.setColor(0xFFC9CDD3);
+            c.drawCircle(fx, track.centerY(), tr - dp(0.5f), p);
+            if (active) {
+                p.setStyle(Paint.Style.FILL); p.setColor(accentColor());
+                c.drawCircle(fx, track.centerY(), dp(4.5f), p);
+            }
+        }
+
         void text(Canvas c, String s, float x, float y, float size, int color,
                   boolean bold, Paint.Align align) {
             p.setShader(null); p.setStyle(Paint.Style.FILL); p.setColor(color);
@@ -525,8 +574,11 @@ public class MainActivity extends Activity {
 
         @Override protected void onDraw(Canvas c) {
             u = (screen == 3 || screen == 6 ? Math.min(getWidth(), getHeight()) : getWidth()) / 390f;
-            if (screen == 3 || screen == 6) // gameplay unit scales with control-size setting
+            if (screen == 3) // gameplay unit scales with control-size setting
                 u = stageScale() * settings.controlSizePct() / 100f
+                        * (settings.layout().equals("Compact") ? 0.85f : 1f);
+            if (screen == 6) // editor stage is letterboxed smaller (below)
+                u = editorStage().width() / 844f * settings.controlSizePct() / 100f
                         * (settings.layout().equals("Compact") ? 0.85f : 1f);
             hits.clear();
             c.drawColor(bgColor());
@@ -544,7 +596,11 @@ public class MainActivity extends Activity {
                 // back from the left, like the PS app / Station.
                 // Both pages move together from t=0; outgoing exits
                 // the opposite side. Header + tab pill stay put.
-                float ease = 1 - (1 - t) * (1 - t) * (1 - t);
+                // Smoothstep, NOT cubic-out: cubic-out did ~88% of
+                // the travel in the first half and read as a teleport
+                // on the Chromebook (user 2026-12-29). Smoothstep
+                // keeps visible motion across the full 360 ms.
+                float ease = t * t * (3 - 2 * t);
                 float wpx = getWidth();
                 int incomingCat = settingsCategory;
                 if (animFromScreen == 2) settingsCategory = animFromCat;
@@ -556,7 +612,7 @@ public class MainActivity extends Activity {
                         animDir * wpx * (1 - ease), 0, 255);
                 // No stale-coordinate taps mid-slide.
                 hits.clear(); hits.addAll(headerHits);
-                if (animFreezeMs < 0) postInvalidateDelayed(16);
+                if (animFreezeMs < 0) postInvalidateOnAnimation();
             } else {
                 animFromScreen = -1;
                 endY = drawContent(c, screen, scrollY, 0, 0, 255);
@@ -605,7 +661,13 @@ public class MainActivity extends Activity {
             ch.moveTo(cx + dp(4), cy - dp(8)); ch.lineTo(cx - dp(5), cy);
             ch.lineTo(cx + dp(4), cy + dp(8));
             c.drawPath(ch, p); p.setStrokeCap(Paint.Cap.BUTT);
-            hit(new RectF(cx - dp(26), cy - dp(26), cx + dp(26), cy + dp(26)),
+            // Obvious label so back is never a mystery (user
+            // couldn't find how to go back, 2026-12-29).
+            RectF lbl = new RectF(cx + dp(30), cy - dp(15), cx + dp(88), cy + dp(15));
+            rrect(c, lbl, 15, 0xD9111418);
+            text(c, "Back", lbl.centerX(), lbl.centerY() + dp(5), 13.5f,
+                    WHITE, true, Paint.Align.CENTER);
+            hit(new RectF(cx - dp(26), cy - dp(26), cx + dp(92), cy + dp(26)),
                     "floating:back");
         }
 
@@ -991,7 +1053,7 @@ public class MainActivity extends Activity {
 
         void drawToggle(Canvas c, float x, float y, boolean on) {
             RectF t = new RectF(x, y, x + dp(54), y + dp(32));
-            rrect(c, t, 16, on ? GREEN : 0xFF3A424D);
+            rrect(c, t, 16, on ? 0xFF16C056 : toggleOffColor());
             float cx = on ? x + dp(54 - 17) : x + dp(17);
             p.setStyle(Paint.Style.FILL); p.setColor(WHITE);
             c.drawCircle(cx, y + dp(16), dp(13), p);
@@ -1044,7 +1106,8 @@ public class MainActivity extends Activity {
                 for (int i = 0; i < SETTINGS_CATS.length; i++) {
                     RectF row = new RectF(x, y, x + w, y + dp(76));
                     rrect(c, row, 20, cardColor());
-                    drawIcon(c, catIcons[i], x + dp(38), y + dp(38),
+                    if (i == 5) drawIcon(c, iconGear, x + dp(38), y + dp(38), 30, fg());
+                    else drawIcon(c, catIcons[i], x + dp(38), y + dp(38),
                             i == 0 || i == 2 ? 34 : 30, fg());
                     text(c, SETTINGS_CATS[i], x + dp(70), y + dp(35), 18, fg(),
                             true, Paint.Align.LEFT);
@@ -1059,7 +1122,7 @@ public class MainActivity extends Activity {
                         {"action", "Best defaults preset", "Apply", "best-defaults"},
                         {"action", "Reset all settings", "Reset", "reset-defaults"},
                 });
-                drawWrapped(c, "Squirtle Link v1.0.10 (11) · defaults are highest "
+                drawWrapped(c, "Squirtle Link v1.0.11 (12) · defaults are highest "
                         + "quality with best performance; quality is never lowered "
                         + "automatically. Long-press any setting for what it does.",
                         x + dp(4), y + dp(16), w - dp(8), 12, subColor());
@@ -1109,6 +1172,7 @@ public class MainActivity extends Activity {
                     {"toggle", "Macros", null, "macros", settings.macros()},
                     {"toggle", "Turbo", null, "turbo", settings.turbo()},
                     {"toggle", "Auto-hide with controller", null, "auto_hide_controls", settings.autoHideControls()},
+                    {"toggle", "Move D-pad & shapes as group", null, "group_controls", settings.groupControls()},
                     {"action", "Controls editor", "Drag · size · opacity", "open-editor"},
                     {"action", "Button remapping", remapSummary(), "open-remap"},
             });
@@ -1132,20 +1196,19 @@ public class MainActivity extends Activity {
                     {"value", "Clip ring", settings.clipRing(), "clip_ring", new String[]{"Off", "15 s", "30 s", "60 s"}},
                     {"value", "Idle kick (watch)", settings.idleKick(), "idle_kick", new String[]{"Off", "5 min", "10 min", "30 min"}},
             });
+            if (settingsCategory == 5) y = drawThemePreview(c, x, w, y);
             if (settingsCategory == 5) y = section(c, x, w, y, "APP", new Object[][]{
                     {"toggle", "Stats overlay", null, "stats_overlay", settings.statsOverlay()},
                     {"toggle", "Picture in picture", null, "pip", settings.pip()},
                     {"toggle", "Recording", null, "recording", settings.recording()},
                     {"toggle", "Clips", null, "clips", settings.clips()},
-                    {"value", "Theme", settings.theme(), "theme", THEME_NAMES},
                     {"toggle", "Notifications", null, "notifications", settings.notifications()},
                     {"toggle", "Keep screen on in stream", null, "keep_screen_on", settings.keepScreenOn()},
                     {"action", "Best defaults preset", "Apply", "best-defaults"},
                     {"action", "Reset all settings", "Reset", "reset-defaults"},
             });
             if (settingsCategory == 2) y = drawButtonStylePreview(c, x, w, y);
-            if (settingsCategory == 5) y = drawThemePreview(c, x, w, y);
-            drawWrapped(c, "Squirtle Link v1.0.10 (11) · settings save instantly and apply to the next stream. "
+            drawWrapped(c, "Squirtle Link v1.0.11 (12) · settings save instantly and apply to the next stream. "
                     + "Opacity, size, layout, deadzones, haptics, theme and stats apply in this app now; "
                     + "stream-engine values are saved into the session config for the core.",
                     x + dp(4), y + dp(16), w - dp(8), 12, subColor());
@@ -1198,37 +1261,58 @@ public class MainActivity extends Activity {
             return y + dp(150 + 22);
         }
 
-        /** Theme swatches: tap a swatch to apply that appearance. */
+        /** Appearance exactly like PS app / Station: subtitle, rows
+         *  on the background (no card), 28dp square vivid swatch
+         *  radius 4, label 15, 18dp radio ring with 8dp accent dot. */
         float drawThemePreview(Canvas c, float x, float w, float y) {
             text(c, "APPEARANCE", x + dp(4), y + dp(14), 12, subColor(), true, Paint.Align.LEFT);
             y += dp(24);
-            float gap = dp(10), sw = (w - gap * 3) / 4f;
+            drawWrapped(c, "Personalize your experience by choosing an appearance.",
+                    x + dp(4), y + dp(14), w - dp(8), 13, subColor());
+            y += dp(26);
             for (int i = 0; i < THEME_NAMES.length; i++) {
-                int col = i % 4, row = i / 4;
-                RectF r = new RectF(x + col * (sw + gap), y + row * dp(92),
-                        x + col * (sw + gap) + sw, y + row * dp(92) + dp(80));
-                int[] pal = i == 0 ? THEMES[1] : THEMES[i];
-                rrect(c, r, 16, pal[0]);
-                rrect(c, new RectF(r.left + dp(8), r.top + dp(10),
-                        r.right - dp(8), r.top + dp(34)), 8, pal[1]);
-                p.setStyle(Paint.Style.FILL); p.setColor(pal[6]);
-                c.drawCircle(r.left + dp(18), r.top + dp(50), dp(6), p);
-                boolean sel = settings.theme().equals(THEME_NAMES[i]);
-                if (sel) {
-                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2.4f));
-                    p.setColor(accentColor());
-                    c.drawRoundRect(r, dp(16), dp(16), p);
+                float rowH = dp(i == 0 ? 72 : 56);
+                RectF sw = new RectF(x + dp(4), y + (rowH - dp(28)) / 2,
+                        x + dp(32), y + (rowH + dp(28)) / 2);
+                if (i == 0) {
+                    c.save();
+                    Path clip = new Path();
+                    clip.addRoundRect(sw, dp(4), dp(4), Path.Direction.CW);
+                    c.clipPath(clip);
+                    p.setStyle(Paint.Style.FILL); p.setColor(0xFF000000);
+                    c.drawRect(sw.left, sw.top, sw.centerX(), sw.bottom, p);
+                    p.setColor(WHITE);
+                    c.drawRect(sw.centerX(), sw.top, sw.right, sw.bottom, p);
+                    c.restore();
+                } else {
+                    rrect(c, sw, 4, THEME_SWATCH[i]);
                 }
-                String label = THEME_NAMES[i].replace(" ", "\n");
-                String[] parts = THEME_NAMES[i].split(" ");
-                text(c, parts[0], r.centerX(), r.bottom + dp(16), 11,
-                        sel ? fg() : subColor(), sel, Paint.Align.CENTER);
-                if (parts.length > 1)
-                    text(c, parts[1], r.centerX(), r.bottom + dp(29), 11,
-                            sel ? fg() : subColor(), sel, Paint.Align.CENTER);
-                hit(r, "theme-set:" + THEME_NAMES[i]);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1));
+                p.setColor((fg() & 0x00FFFFFF) | 0x99000000);
+                c.drawRoundRect(sw, dp(4), dp(4), p);
+                boolean sel = settings.theme().equals(THEME_NAMES[i]);
+                if (i == 0) {
+                    text(c, THEME_NAMES[i], x + dp(48), y + dp(24), 15, fg(),
+                            false, Paint.Align.LEFT);
+                    drawWrapped(c, "If you've selected light or dark mode in this "
+                            + "device's settings, that will be your default appearance.",
+                            x + dp(48), y + dp(42), w - dp(96), 13, subColor());
+                } else {
+                    text(c, THEME_NAMES[i], x + dp(48), y + rowH / 2 + dp(5), 15,
+                            fg(), false, Paint.Align.LEFT);
+                }
+                float rcx = x + w - dp(16), rcy = y + rowH / 2;
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.5f));
+                p.setColor((fg() & 0x00FFFFFF) | 0xCC000000);
+                c.drawCircle(rcx, rcy, dp(9), p);
+                if (sel) {
+                    p.setStyle(Paint.Style.FILL); p.setColor(accentColor());
+                    c.drawCircle(rcx, rcy, dp(4), p);
+                }
+                hit(new RectF(x, y, x + w, y + rowH), "theme-set:" + THEME_NAMES[i]);
+                y += rowH;
             }
-            return y + dp(92 * 2 + 34);
+            return y + dp(14);
         }
 
         String remapSummary() {
@@ -1302,13 +1386,10 @@ public class MainActivity extends Activity {
                     text(c, (String) r[2], x + w - dp(20), ry + dp(34), 15, subColor(),
                             false, Paint.Align.RIGHT);
                     float min = (Integer) r[4], max = (Integer) r[5], val = (Integer) r[6];
-                    RectF track = new RectF(x + dp(20), ry + dp(52), x + w - dp(20), ry + dp(57));
-                    rrect(c, track, 2.5f, lineColor());
+                    RectF track = new RectF(x + dp(31), ry + dp(50), x + w - dp(31), ry + dp(56));
                     float frac = (val - min) / (max - min);
-                    rrect(c, new RectF(track.left, track.top,
-                            track.left + track.width() * frac, track.bottom), 2.5f, accentColor());
-                    p.setStyle(Paint.Style.FILL); p.setColor(fg());
-                    c.drawCircle(track.left + track.width() * frac, track.centerY(), dp(11), p);
+                    drawSlider(c, track, frac,
+                            draggingSlider && r[3].equals(sliderKey));
                     hits.add(new Object[]{new RectF(x, ry + dp(38), x + w, ry + h),
                             "slider:" + r[3] + ":" + (int) min + ":" + (int) max});
                 }
@@ -1362,6 +1443,7 @@ public class MainActivity extends Activity {
             {"turbo", "Turbo", "Holding a button repeats it rapidly. Default: off."},
             {"auto_hide_controls", "Auto-hide with controller", "Hides touch buttons when a real controller is connected. Tap to bring them back. Default: on."},
             {"open-remap", "Button remapping", "Change what each touch button sends. Tap a row there to cycle its target."},
+            {"group_controls", "Move as group", "In the editor, dragging one D-pad or shape button moves the whole cluster together. Turn off to split them apart. Default: on."},
             {"open-editor", "Controls editor", "Drag buttons where you want them, size and opacity live, save profiles. Applies in game instantly."},
             {"game_audio", "Game audio", "Stream the PS5 game sound to this device. Default: on, stereo."},
             {"game_volume", "Game volume", "Game sound level on this device. Default: 100%."},
@@ -1464,7 +1546,7 @@ public class MainActivity extends Activity {
             // Icon/label colors crossfade; the pill itself swaps
             // instantly to the new tab and never slides (PS app).
             float colorT = tabPrevIndex >= 0
-                    ? clamp((System.currentTimeMillis() - tabAnimStartMs) / 220f, 0f, 1f)
+                    ? clamp((System.currentTimeMillis() - tabAnimStartMs) / 360f, 0f, 1f)
                     : 1f;
             if (colorT >= 1f) tabPrevIndex = -1;
             for (int i = 0; i < 3; i++) {
@@ -1475,8 +1557,8 @@ public class MainActivity extends Activity {
                     rrect(c, new RectF(cx - half, y + dp(8), cx + half, y + dp(62)),
                             18, tabPillColor());
                 }
-                int col = selected ? lerpColor(subColor(), fg(), colorT)
-                        : i == tabPrevIndex ? lerpColor(fg(), subColor(), colorT) : subColor();
+                int col = selected ? lerpColor(tabOffColor(), fg(), colorT)
+                        : i == tabPrevIndex ? lerpColor(fg(), tabOffColor(), colorT) : tabOffColor();
                 drawIcon(c, icons[i], cx, y + dp(27),
                         i == 0 ? 34 : i == 2 ? 32 : 27, col);
                 text(c, labels[i], cx, y + dp(57), 12, col, selected,
@@ -1536,8 +1618,8 @@ public class MainActivity extends Activity {
             return new RectF(left, top, left + sw, top + sh);
         }
 
-        List<Ctrl> controls() {
-            RectF st = stage();
+        List<Ctrl> controls() { return controlsFor(stage()); }
+        List<Ctrl> controlsFor(RectF st) {
             float w = st.width(), h = st.height();
             boolean mirror = settings.layout().equals("Mirrored");
             List<Ctrl> l = new ArrayList<>();
@@ -1995,8 +2077,35 @@ public class MainActivity extends Activity {
                 "Options","Touchpad","LStick","RStick","PS","Mute","DUp",
                 "DDown","DLeft","DRight","Triangle","Square","Circle","Cross"};
 
+        /** Editor stage: shrunk with black bars top/bottom so the
+         *  editor chrome sits OUTSIDE the stage and never covers
+         *  controls. Aspect 844:390 preserved, never stretched. */
+        float editorChromeH() { return Math.max(54f, getHeight() * 0.105f); }
+        RectF editorStage() {
+            float chrome = editorChromeH();
+            float availW = getWidth() * 0.97f;
+            float availH = getHeight() - chrome * 2;
+            float sc = Math.min(availW / 844f, availH / 390f);
+            float sw = 844f * sc, sh = 390f * sc;
+            float left = (getWidth() - sw) / 2f;
+            float top = chrome + (availH - sh) / 2f;
+            return new RectF(left, top, left + sw, top + sh);
+        }
+        // Group drag: D-pad petals / shape buttons move as one
+        // unless the group setting is off (user 2026-12-29).
+        final java.util.Map<String, float[]> editorDragStart = new HashMap<>();
+        String[] groupOf(String name) {
+            if (!settings.groupControls()) return new String[]{name};
+            if (name.startsWith("D") && !name.equals("Done"))
+                return new String[]{"DUp", "DDown", "DLeft", "DRight"};
+            if (name.equals("Triangle") || name.equals("Square")
+                    || name.equals("Circle") || name.equals("Cross"))
+                return new String[]{"Triangle", "Square", "Circle", "Cross"};
+            return new String[]{name};
+        }
+
         void drawEditor(Canvas c) {
-            RectF st = stage();
+            RectF st = editorStage();
             p.setStyle(Paint.Style.FILL); p.setColor(0xFF000000);
             c.drawRect(0, 0, getWidth(), getHeight(), p);
             p.setShader(new LinearGradient(st.left, st.top, st.right, st.bottom,
@@ -2013,35 +2122,58 @@ public class MainActivity extends Activity {
                 p.setColor(new int[]{0x55000000, 0x77000000, 0x99000000}[i]);
                 c.drawPath(rp, p);
             }
-            for (Ctrl ct : controls()) {
+            for (Ctrl ct : controlsFor(st)) {
                 drawCtrl(c, ct);
-                if (ct.name.equals(editorDrag)) {
+                if (editorDrag != null
+                        && java.util.Arrays.asList(groupOf(editorDrag)).contains(ct.name)) {
                     p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.6f));
                     p.setColor(accentColor());
                     c.drawRoundRect(new RectF(ct.cx - ct.hw - dp(5), ct.cy - ct.hh - dp(5),
                             ct.cx + ct.hw + dp(5), ct.cy + ct.hh + dp(5)), dp(10), dp(10), p);
                 }
             }
-            // Editor chrome: translucent dark bars, no outlines.
-            float barH = dp(46);
-            rrect(c, new RectF(st.left + dp(14), st.top + dp(40),
-                    st.right - dp(14), st.top + dp(40) + barH), 16, 0xCC111418);
-            text(c, "Controls editor — drag buttons", st.left + dp(30),
-                    st.top + dp(40) + barH / 2 + dp(5), 14, WHITE, true, Paint.Align.LEFT);
+            // Editor chrome OUTSIDE the stage, in the black bars:
+            // top bar = Back + title + Group toggle + sliders,
+            // bottom bar = Done / Remap / Reset / profiles.
+            float chrome = editorChromeH();
+            float barY = chrome / 2f;
+            // Obvious floating back, top-left, labeled.
+            float bcx = dp(30), bcy = barY;
+            p.setStyle(Paint.Style.FILL); p.setColor(WHITE);
+            c.drawCircle(bcx, bcy, dp(17), p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2.4f));
+            p.setColor(BLACK); p.setStrokeCap(Paint.Cap.ROUND);
+            Path bch = new Path();
+            bch.moveTo(bcx + dp(3), bcy - dp(6)); bch.lineTo(bcx - dp(4), bcy);
+            bch.lineTo(bcx + dp(3), bcy + dp(6));
+            c.drawPath(bch, p); p.setStrokeCap(Paint.Cap.BUTT);
+            text(c, "Back", bcx + dp(24), bcy + dp(5), 14, WHITE, true, Paint.Align.LEFT);
+            hit(new RectF(0, 0, dp(96), chrome), "editor:done");
+            text(c, "Controls editor", dp(104), bcy + dp(5), 14.5f, WHITE,
+                    true, Paint.Align.LEFT);
+            // Group toggle chip
+            String grp = "Group: " + (settings.groupControls() ? "On" : "Off");
+            p.setTextSize(dp(12.5f));
+            float gw = p.measureText(grp) + dp(26);
+            RectF gchip = new RectF(dp(232), bcy - dp(15), dp(232) + gw, bcy + dp(15));
+            rrect(c, gchip, 15, settings.groupControls() ? accentColor() : 0xFF232A33);
+            text(c, grp, gchip.centerX(), gchip.centerY() + dp(4.5f), 12.5f,
+                    WHITE, true, Paint.Align.CENTER);
+            hit(gchip, "editor:group");
             editorSlider(c, "Size", settings.controlSizePct(), 70, 130,
-                    st.centerX() - dp(190), st.top + dp(40) + barH / 2, dp(150));
+                    getWidth() * 0.52f, barY, getWidth() * 0.17f);
             editorSlider(c, "Opacity", settings.opacityPct(), 20, 100,
-                    st.centerX() + dp(30), st.top + dp(40) + barH / 2, dp(150));
-            // Bottom bar: Done / Remap / Reset / profiles
-            float by = st.bottom - dp(40) - barH;
-            rrect(c, new RectF(st.left + dp(14), by, st.right - dp(14), by + barH), 16, 0xCC111418);
+                    getWidth() * 0.75f, barY, getWidth() * 0.17f);
+            // Bottom bar in bottom black bar.
+            float by = getHeight() - chrome + (chrome - dp(38)) / 2f;
             String[][] btns = {{"Done","done"},{"Remap","remap"},{"Reset","reset"},
                     {"Save 1","save:1"},{"Save 2","save:2"},{"Save 3","save:3"},
                     {"Load 1","load:1"},{"Load 2","load:2"},{"Load 3","load:3"}};
-            float bw = (st.width() - dp(28) - dp(16) - (btns.length - 1) * dp(8)) / btns.length;
+            float bw = (getWidth() * 0.94f - (btns.length - 1) * dp(8)) / btns.length;
+            float bx0 = getWidth() * 0.03f;
             for (int i = 0; i < btns.length; i++) {
-                RectF b = new RectF(st.left + dp(22) + i * (bw + dp(8)), by + dp(7),
-                        st.left + dp(22) + i * (bw + dp(8)) + bw, by + barH - dp(7));
+                RectF b = new RectF(bx0 + i * (bw + dp(8)), by,
+                        bx0 + i * (bw + dp(8)) + bw, by + dp(38));
                 boolean done = btns[i][1].equals("done");
                 rrect(c, b, 12, done ? WHITE : 0xFF232A33);
                 text(c, btns[i][0], b.centerX(), b.centerY() + dp(4.5f), 12.5f,
@@ -2063,13 +2195,10 @@ public class MainActivity extends Activity {
                           float x, float cy, float w) {
             text(c, label + " " + val + "%", x, cy - dp(10), 11.5f, WHITE,
                     true, Paint.Align.LEFT);
-            RectF track = new RectF(x, cy + dp(4), x + w, cy + dp(9));
-            rrect(c, track, 2.5f, 0xFF333B46);
+            RectF track = new RectF(x + dp(11), cy + dp(4), x + w - dp(11), cy + dp(10));
             float frac = (val - min) / (float) (max - min);
-            rrect(c, new RectF(track.left, track.top,
-                    track.left + track.width() * frac, track.bottom), 2.5f, accentColor());
-            p.setStyle(Paint.Style.FILL); p.setColor(WHITE);
-            c.drawCircle(track.left + track.width() * frac, track.centerY(), dp(9), p);
+            drawSlider(c, track, frac, editorSlider != null
+                    && editorSlider.startsWith("editor-slider:" + label.toLowerCase()));
             hit(new RectF(x - dp(8), cy - dp(20), x + w + dp(8), cy + dp(20)),
                     "editor-slider:" + label.toLowerCase() + ":" + min + ":" + max
                             + ":" + Math.round(x) + ":" + Math.round(w));
@@ -2128,6 +2257,11 @@ public class MainActivity extends Activity {
                         String cmd = a.substring(7);
                         haptic();
                         if (cmd.equals("done")) { settingsCategory = 2; showScreen(2); }
+                        else if (cmd.equals("group")) {
+                            settings.put("group_controls", !settings.groupControls());
+                            editorMsg = settings.groupControls()
+                                    ? "Group move on" : "Group move off — split apart";
+                        }
                         else if (cmd.equals("remap")) showScreen(4);
                         else if (cmd.equals("reset")) resetEditorLayout();
                         else if (cmd.startsWith("save:")) {
@@ -2140,14 +2274,19 @@ public class MainActivity extends Activity {
                         return true;
                     }
                 }
-                List<Ctrl> ctrls = controls();
+                List<Ctrl> ctrls = controlsFor(editorStage());
                 for (int i = ctrls.size() - 1; i >= 0; i--) {
                     Ctrl ct = ctrls.get(i);
                     if (ct.contains(x, y)) {
                         editorDrag = ct.name;
                         editorDragOffX = x - ct.cx;
                         editorDragOffY = y - ct.cy;
-                        editorMsg = ct.name;
+                        editorDragStart.clear();
+                        for (String n : groupOf(ct.name))
+                            editorDragStart.put(n, new float[]{
+                                    settings.ctrlDx(n), settings.ctrlDy(n)});
+                        editorMsg = groupOf(ct.name).length > 1
+                                ? ct.name + " group" : ct.name;
                         haptic();
                         invalidate();
                         return true;
@@ -2163,7 +2302,7 @@ public class MainActivity extends Activity {
                     float baseCx = 0, baseCy = 0;
                     float curDx = settings.ctrlDx(editorDrag);
                     float curDy = settings.ctrlDy(editorDrag);
-                    for (Ctrl ct : controls())
+                    for (Ctrl ct : controlsFor(editorStage()))
                         if (ct.name.equals(editorDrag)) {
                             baseCx = ct.cx - dp(curDx);
                             baseCy = ct.cy - dp(curDy);
@@ -2172,13 +2311,21 @@ public class MainActivity extends Activity {
                     float ndy = (y - editorDragOffY - baseCy) / u;
                     ndx = clamp(ndx, -160f, 160f);
                     ndy = clamp(ndy, -110f, 110f);
-                    settings.setCtrlOffset(editorDrag, ndx, ndy);
+                    float[] start0 = editorDragStart.get(editorDrag);
+                    float ddx = start0 == null ? 0 : ndx - start0[0];
+                    float ddy = start0 == null ? 0 : ndy - start0[1];
+                    for (java.util.Map.Entry<String, float[]> en
+                            : editorDragStart.entrySet())
+                        settings.setCtrlOffset(en.getKey(),
+                                clamp(en.getValue()[0] + ddx, -160f, 160f),
+                                clamp(en.getValue()[1] + ddy, -110f, 110f));
                     invalidate();
                 }
                 return true;
             }
             if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-                if (editorDrag != null) editorMsg = editorDrag + " saved";
+                if (editorDrag != null) editorMsg = editorDrag
+                        + (editorDragStart.size() > 1 ? " group saved" : " saved");
                 editorDrag = null;
                 editorSlider = null;
                 invalidate();
@@ -2191,7 +2338,8 @@ public class MainActivity extends Activity {
             String[] parts = editorSlider.split(":");
             String key = parts[1].equals("size") ? "control_size" : "opacity";
             float min = Float.parseFloat(parts[2]), max = Float.parseFloat(parts[3]);
-            float sx = Float.parseFloat(parts[4]), sw = Float.parseFloat(parts[5]);
+            float sx = Float.parseFloat(parts[4]) + dp(11);
+            float sw = Float.parseFloat(parts[5]) - dp(22);
             float frac = clamp((x - sx) / sw, 0f, 1f);
             settings.put(key, Math.round(min + frac * (max - min)));
             invalidate();
@@ -2248,7 +2396,7 @@ public class MainActivity extends Activity {
                         sliderKey = parts[1];
                         sliderMin = Float.parseFloat(parts[2]);
                         sliderMax = Float.parseFloat(parts[3]);
-                        sliderRect = new RectF(dp(42), r.top, getWidth() - dp(42), r.bottom);
+                        sliderRect = new RectF(dp(53), r.top, getWidth() - dp(53), r.bottom);
                         draggingSlider = true;
                         applySlider(x);
                         return true;
