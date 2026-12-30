@@ -217,7 +217,7 @@ public class MainActivity extends Activity {
                 // TODO: Moonlight core pairing/session start goes here.
                 // Until it lands we say so — never fake-connect.
                 Toast.makeText(this,
-                        "Host found. Stream core not integrated yet (v1.0.5 scaffold).",
+                        "Host found. Stream core not integrated yet (v1.0.6 scaffold).",
                         Toast.LENGTH_LONG).show();
             } else {
                 foundHost = null;
@@ -266,7 +266,7 @@ public class MainActivity extends Activity {
             if (!joinConnecting) return;
             joinConnecting = false;
             joinMessage = "Couldn't reach the host. Guest broker isn't "
-                    + "integrated in v1.0.5 yet — code and permission are saved.";
+                    + "integrated in v1.0.6 yet — code and permission are saved.";
             view.invalidate();
         }, 3500);
     }
@@ -727,7 +727,7 @@ public class MainActivity extends Activity {
                     {"action", "Best defaults preset", "Apply", "best-defaults"},
                     {"action", "Reset all settings", "Reset", "reset-defaults"},
             });
-            drawWrapped(c, "Squirtle Link v1.0.5 (6) · settings save instantly and apply to the next stream. "
+            drawWrapped(c, "Squirtle Link v1.0.6 (7) · settings save instantly and apply to the next stream. "
                     + "Opacity, size, layout, deadzones, haptics, theme and stats apply in this app now; "
                     + "stream-engine values are saved into the session config for the core.",
                     x + dp(4), y + dp(16), w - dp(8), 12, SUB);
@@ -1244,11 +1244,14 @@ public class MainActivity extends Activity {
                     }
                     p.setStrokeJoin(Paint.Join.MITER);
                     // Little DualSense D-pad arrow: short, wide,
-                    // filled triangle toward the outer end of the
-                    // petal, pointing its direction (2026-12-29).
+                    // filled triangle at the outer end of the petal,
+                    // pointing its direction (2026-12-29). Center
+                    // 16dp out from petal center (outer end 28dp),
+                    // matching the DualSense photo where the arrow
+                    // sits near the tip, not mid-petal.
                     float adx = ct.name.equals("DLeft") ? -1 : ct.name.equals("DRight") ? 1 : 0;
                     float ady = ct.name.equals("DUp") ? -1 : ct.name.equals("DDown") ? 1 : 0;
-                    float acx = ct.cx + adx * dp(9), acy = ct.cy + ady * dp(9);
+                    float acx = ct.cx + adx * dp(16), acy = ct.cy + ady * dp(16);
                     Path arrow = new Path();
                     arrow.moveTo(acx + adx * dp(3.2f), acy + ady * dp(3.2f));
                     arrow.lineTo(acx - adx * dp(2.2f) - ady * dp(3.6f),
