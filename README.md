@@ -60,7 +60,11 @@ settings that pretend to work:
 
 ## Status
 
-Early setup (2026-12-29): repo, docs and broker scaffold. Host plan is to
+v1.0.1 Android APK Chromebook-verified 2026-12-29 (real PS-app assets,
+full grouped settings with long-press help pills, plain translucent
+touch controls, discovery probe found the PS5 host). Streaming core
+(pairing/session/decode/input), guest broker and PS5 host app are
+still stubs, labeled in-app. Earlier setup: repo, docs, broker scaffold. Host plan is to
 fork/extend ProsperoSunshine and prove 14.42 local HEVC/HDR 1080p60 first —
 see the build order in [docs/HOST-PLAN.md](docs/HOST-PLAN.md).
 **Platform order (user decision 2026-12-29): Android APK first** (live
