@@ -38,6 +38,15 @@ public class Settings {
     public void put(String k, String v)  { p.edit().putString(k, v).apply(); }
     public void put(String k, int v)     { p.edit().putInt(k, v).apply(); }
     public void put(String k, boolean v) { p.edit().putBoolean(k, v).apply(); }
+    public void put(String k, float v)   { p.edit().putFloat(k, v).apply(); }
+    public float flt(String k, float d)  { return p.getFloat(k, d); }
+    // Controls editor: per-button drag offsets in dp.
+    public float ctrlDx(String name) { return flt("ctrl_dx_" + name, 0f); }
+    public float ctrlDy(String name) { return flt("ctrl_dy_" + name, 0f); }
+    public void setCtrlOffset(String name, float dx, float dy) {
+        p.edit().putFloat("ctrl_dx_" + name, dx)
+                .putFloat("ctrl_dy_" + name, dy).apply();
+    }
     public boolean contains(String k) { return p.contains(k); }
     public Map<String, ?> all() { return p.getAll(); }
 
@@ -70,6 +79,7 @@ public class Settings {
 
     // ---- Controls ----
     public String layout()     { return str("layout", "DualSense"); } // DualSense|Compact|Mirrored
+    public String buttonStyle(){ return str("button_style", "Feathered"); } // Feathered|Plain|Dark Glass|Outline|Solid Soft
     public int opacityPct()    { return integer("opacity", 55); }
     public int controlSizePct(){ return integer("control_size", 100); }
     public int deadzoneL()     { return integer("deadzone_l", 8); }
@@ -110,7 +120,7 @@ public class Settings {
     public boolean pip()       { return bool("pip", true); }
     public boolean recording() { return bool("recording", false); }
     public boolean clips()     { return bool("clips", true); }
-    public String theme()      { return str("theme", "Dark"); } // Dark|PS Blue|Black
+    public String theme()      { return str("theme", "Dark"); } // PS-app appearances (8)
     public boolean notifications() { return bool("notifications", true); }
     public boolean keepScreenOn() { return bool("keep_screen_on", true); }
 
@@ -134,7 +144,8 @@ public class Settings {
         e.putInt("input_rate", 120); e.putBoolean("redundant_input", true);
         e.putBoolean("nack", true); e.putBoolean("vsync", true);
         e.putString("frame_pacing", "Lowest latency");
-        e.putString("layout", "DualSense"); e.putInt("opacity", 55);
+        e.putString("layout", "DualSense"); e.putString("button_style", "Feathered");
+        e.putInt("opacity", 55);
         e.putInt("control_size", 100); e.putInt("deadzone_l", 8);
         e.putInt("deadzone_r", 8); e.putString("gyro_mode", "Off");
         e.putInt("gyro_sens", 100); e.putBoolean("haptics", true);
@@ -184,7 +195,8 @@ public class Settings {
         m.put("inputRateHz", inputRateHz());
         m.put("redundantInput", redundantInput()); m.put("nack", nack());
         m.put("vsync", vsync()); m.put("framePacing", framePacing());
-        m.put("layout", layout()); m.put("opacityPct", opacityPct());
+        m.put("layout", layout()); m.put("buttonStyle", buttonStyle());
+        m.put("opacityPct", opacityPct());
         m.put("controlSizePct", controlSizePct());
         m.put("deadzoneL", deadzoneL()); m.put("deadzoneR", deadzoneR());
         m.put("gyroMode", gyroMode()); m.put("gyroSensPct", gyroSensPct());
