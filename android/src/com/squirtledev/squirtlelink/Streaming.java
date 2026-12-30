@@ -46,7 +46,7 @@ public class Streaming {
                         "http://" + ip + ":" + SUNSHINE_HTTP_PORT + "/serverinfo").openConnection();
                 c.setConnectTimeout(2500);
                 c.setReadTimeout(2500);
-                c.setRequestProperty("User-Agent", "SquirtleLink/1.0.4");
+                c.setRequestProperty("User-Agent", "SquirtleLink/1.0.5");
                 if (c.getResponseCode() == 200) {
                     StringBuilder sb = new StringBuilder();
                     try (BufferedReader r = new BufferedReader(
