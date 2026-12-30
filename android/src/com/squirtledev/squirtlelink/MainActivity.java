@@ -1237,8 +1237,21 @@ public class MainActivity extends Activity {
                     break;
                 }
                 case "DUp": case "DDown": case "DLeft": case "DRight": {
-                    // Plain petal segments, no arrows/glyphs inside.
-                    glossPath(c, petalPath(ct), r, pr);
+                    // Plain shield petals at cardinal positions, no
+                    // arrows/glyphs inside, feathered edge only.
+                    Path petal = petalPath(ct);
+                    glossFillPaint(r, pr, 0f);
+                    c.drawPath(petal, p);
+                    p.setShader(null); p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeJoin(Paint.Join.ROUND);
+                    float[][] feather = {{7f, 20}, {4.5f, 36}, {2.6f, 58}, {1.3f, 92}};
+                    for (float[] f : feather) {
+                        p.setStrokeWidth(dp(f[0]));
+                        p.setColor(Color.argb(Math.round(f[1] * (pr ? 1.7f : 1f)),
+                                255, 255, 255));
+                        c.drawPath(petal, p);
+                    }
+                    p.setStrokeJoin(Paint.Join.MITER);
                     break;
                 }
                 case "LStick": case "RStick": {
@@ -1321,23 +1334,32 @@ public class MainActivity extends Activity {
         }
 
         Path petalPath(Ctrl ct) {
-            // PS4 Remote Play wedge/petal: wide rounded outer edge,
-            // straight-ish sides tapering toward a small center gap.
-            // Built pointing up in unit space, rotated by direction.
+            // PS Remote Play shield petal (user reference 2026-12-29):
+            // four petals at cardinal up/down/left/right positions.
+            // Each is a wide, flat-ish rounded outer end with near-
+            // parallel sides that taper in the inner third to a soft
+            // narrow point near the center, leaving a diamond gap.
+            // NOT a pointed pie-slice/fan wedge. Built pointing up in
+            // unit space (outer end at y=-1, inner point at y=+0.68),
+            // rotated to its cardinal direction by rot().
+            float[][][] segs = {
+                    {{-0.58f, -0.98f}, {-0.25f, -1.04f}, {0.25f, -1.04f}, {0.58f, -0.98f}},
+                    {{0.58f, -0.98f}, {0.85f, -0.92f}, {0.94f, -0.68f}, {0.93f, -0.35f}},
+                    {{0.93f, -0.35f}, {0.93f, -0.08f}, {0.90f, 0.02f}, {0.86f, 0.08f}},
+                    {{0.86f, 0.08f}, {0.76f, 0.22f}, {0.62f, 0.34f}, {0.48f, 0.42f}},
+                    {{0.48f, 0.42f}, {0.30f, 0.56f}, {0.12f, 0.64f}, {0f, 0.68f}},
+                    {{0f, 0.68f}, {-0.12f, 0.64f}, {-0.30f, 0.56f}, {-0.48f, 0.42f}},
+                    {{-0.48f, 0.42f}, {-0.62f, 0.34f}, {-0.76f, 0.22f}, {-0.86f, 0.08f}},
+                    {{-0.86f, 0.08f}, {-0.90f, 0.02f}, {-0.93f, -0.08f}, {-0.93f, -0.35f}},
+                    {{-0.93f, -0.35f}, {-0.94f, -0.68f}, {-0.85f, -0.92f}, {-0.58f, -0.98f}},
+            };
             Path petal = new Path();
-            float[] a = rot(new float[]{-0.95f, -0.50f}, ct);
-            float[] b = rot(new float[]{-0.55f, -1.0f}, ct);
-            float[] c1 = rot(new float[]{0f, -1.0f}, ct);
-            float[] d = rot(new float[]{0.55f, -1.0f}, ct);
-            float[] e = rot(new float[]{0.95f, -0.50f}, ct);
-            float[] f = rot(new float[]{0.20f, 0.78f}, ct);
-            float[] g = rot(new float[]{0f, 0.88f}, ct);
-            float[] h = rot(new float[]{-0.20f, 0.78f}, ct);
-            petal.moveTo(a[0], a[1]);
-            petal.cubicTo(b[0], b[1], c1[0], c1[1], c1[0], c1[1]);
-            petal.cubicTo(d[0], d[1], e[0], e[1], e[0], e[1]);
-            petal.lineTo(f[0], f[1]);
-            petal.quadTo(g[0], g[1], h[0], h[1]);
+            float[] start = rot(segs[0][0], ct);
+            petal.moveTo(start[0], start[1]);
+            for (float[][] s : segs) {
+                float[] c1 = rot(s[1], ct), c2 = rot(s[2], ct), end = rot(s[3], ct);
+                petal.cubicTo(c1[0], c1[1], c2[0], c2[1], end[0], end[1]);
+            }
             petal.close();
             return petal;
         }
