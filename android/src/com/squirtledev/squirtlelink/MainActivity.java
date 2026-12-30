@@ -8,6 +8,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -23,6 +24,7 @@ import android.os.SystemClock;
 import android.text.InputType;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.WindowInsets;
 import android.view.View;
 import android.view.WindowManager;
 import android.content.Intent;
@@ -127,6 +129,26 @@ public class MainActivity extends Activity {
         tabSearch = loadAsset("tab_search.png");
         tabSocial = loadAsset("tab_social.png");
         view = new LinkView(this);
+        // Edge-to-edge: tab bar fills the bottom inset instead of a
+        // black strip under it (user 2026-12-29). Insets are applied
+        // inside LinkView (header offset + tab-bar height).
+        if (android.os.Build.VERSION.SDK_INT >= 30)
+            getWindow().setDecorFitsSystemWindows(false);
+        getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        view.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars());
+                view.topInsetPx = bars.top;
+                view.bottomInsetPx = bars.bottom;
+            } else {
+                view.topInsetPx = insets.getSystemWindowInsetTop();
+                view.bottomInsetPx = insets.getSystemWindowInsetBottom();
+            }
+            v.invalidate();
+            return insets;
+        });
         setContentView(view);
         handleIntent(getIntent());
     }
@@ -391,6 +413,8 @@ public class MainActivity extends Activity {
         final Handler longPressHandler = new Handler(Looper.getMainLooper());
         Runnable longPressRunnable;
         boolean draggingSlider = false;
+        boolean tabDownFired = false;
+        int lastBarColor = 0;
         String sliderKey = null;
         float sliderMin, sliderMax;
         RectF sliderRect;
@@ -417,7 +441,10 @@ public class MainActivity extends Activity {
         float animFromScroll = 0;
         long animStartMs = 0, tabAnimStartMs = 0;
         int animFreezeMs = -1; // QA hook: freeze transition at this ms
-        static final long TAB_ANIM_MS = 360;
+        float topInsetPx = 0, bottomInsetPx = 0;
+        float tabBarH() { return dp(78) + bottomInsetPx; }
+        float bottomBarH() { return keypadOpen ? dp(300) + bottomInsetPx : tabBarH(); }
+        static final long TAB_ANIM_MS = 540; // unmistakable slide (user: 360 read as teleport)
         // 3-finger tap to leave gameplay (user 2026-12-29). PS button
         // also still goes home (user choice, unchanged).
         final Map<Integer, Long> pointerDownAt = new HashMap<>();
@@ -581,6 +608,15 @@ public class MainActivity extends Activity {
                 u = editorStage().width() / 844f * settings.controlSizePct() / 100f
                         * (settings.layout().equals("Compact") ? 0.85f : 1f);
             hits.clear();
+            // Bottom inset strip (ARC app-bounds) shows the window
+            // background: paint it + nav bar tab-bar color so the
+            // bottom is full, no black line (user 2026-12-29).
+            int barCol = tabBgColor();
+            if (barCol != lastBarColor) {
+                lastBarColor = barCol;
+                getWindow().setBackgroundDrawable(new ColorDrawable(barCol));
+                getWindow().setNavigationBarColor(barCol);
+            }
             c.drawColor(bgColor());
             if (screen == 3) { drawGameplay(c); return; }
             if (screen == 6) { drawEditor(c); return; }
@@ -599,7 +635,7 @@ public class MainActivity extends Activity {
                 // Smoothstep, NOT cubic-out: cubic-out did ~88% of
                 // the travel in the first half and read as a teleport
                 // on the Chromebook (user 2026-12-29). Smoothstep
-                // keeps visible motion across the full 360 ms.
+                // keeps visible motion across the full slide.
                 float ease = t * t * (3 - 2 * t);
                 float wpx = getWidth();
                 int incomingCat = settingsCategory;
@@ -620,7 +656,7 @@ public class MainActivity extends Activity {
             // Content coords are absolute; visible bottom sits above the
             // tab bar. +padding so the last card clears the tab bar fully
             // instead of being cut by it (v1.0.0 Hosting-card bug).
-            float visibleBottom = getHeight() - dp(keypadOpen ? 300 : 78);
+            float visibleBottom = getHeight() - bottomBarH();
             maxScroll = Math.max(0, endY + dp(28) - visibleBottom);
             if (scrollY > maxScroll) { scrollY = maxScroll; postInvalidate(); }
             if (scrollY < 0) { scrollY = 0; postInvalidate(); }
@@ -634,9 +670,9 @@ public class MainActivity extends Activity {
         float drawContent(Canvas c, int scr, float scroll,
                             float dx, float dy, int alpha) {
             c.save();
-            c.clipRect(0, dp(64), getWidth(),
-                    getHeight() - dp(keypadOpen ? 300 : 78));
-            c.translate(dx, dy - scroll);
+            c.clipRect(0, dp(64) + topInsetPx, getWidth(),
+                    getHeight() - bottomBarH());
+            c.translate(dx, dy - scroll + topInsetPx);
             p.setShader(null); p.setStyle(Paint.Style.FILL); p.setColor(bgColor());
             c.drawRect(-dp(24), scroll - dp(80), getWidth() + dp(24),
                     scroll + getHeight(), p);
@@ -652,7 +688,7 @@ public class MainActivity extends Activity {
 
         /** PS-app floating white circular back button, bottom-left. */
         void drawFloatingBack(Canvas c) {
-            float cx = dp(38), cy = getHeight() - dp(78) - dp(38);
+            float cx = dp(38), cy = getHeight() - tabBarH() - dp(38);
             p.setStyle(Paint.Style.FILL); p.setColor(WHITE);
             c.drawCircle(cx, cy, dp(24), p);
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2.6f));
@@ -672,6 +708,7 @@ public class MainActivity extends Activity {
         }
 
         void drawHeader(Canvas c) {
+            c.save(); c.translate(0, topInsetPx);
             float x = dp(22);
             if (psLogo != null) {
                 float h = dp(30), w = h * psLogo.getWidth() / psLogo.getHeight();
@@ -686,7 +723,9 @@ public class MainActivity extends Activity {
             float gx = getWidth() - dp(40), gy = dp(34);
             // Just the gear, no button background/circle (PS app).
             drawIcon(c, iconGear, Math.round(gx), Math.round(gy), 26, fg());
-            hit(new RectF(gx - dp(24), gy - dp(24), gx + dp(24), gy + dp(24)), "tab:2");
+            hit(new RectF(gx - dp(24), gy - dp(24) + topInsetPx,
+                    gx + dp(24), gy + dp(24) + topInsetPx), "tab:2");
+            c.restore();
         }
 
         float fitSize(String s, float size, float maxW) {
@@ -1488,7 +1527,7 @@ public class MainActivity extends Activity {
             float h = dp(26) + lines.size() * dp(19);
             float w = maxW;
             float x = (getWidth() - w) / 2;
-            float y = getHeight() - dp(78) - dp(14) - h; // above tab bar
+            float y = getHeight() - tabBarH() - dp(14) - h; // above tab bar
             RectF pill = new RectF(x, y, x + w, y + h);
             rrect(c, pill, Math.min(dp(28), h / 2), 0xD9111418);
             float ly = y + dp(26);
@@ -1533,7 +1572,7 @@ public class MainActivity extends Activity {
         }
 
         void drawTabBar(Canvas c) {
-            float h = dp(78), y = getHeight() - h;
+            float h = tabBarH(), y = getHeight() - h; // fills bottom inset, no black strip
             p.setStyle(Paint.Style.FILL);
             p.setColor(tabBgColor());
             c.drawRect(0, y, getWidth(), getHeight(), p);
@@ -1546,7 +1585,7 @@ public class MainActivity extends Activity {
             // Icon/label colors crossfade; the pill itself swaps
             // instantly to the new tab and never slides (PS app).
             float colorT = tabPrevIndex >= 0
-                    ? clamp((System.currentTimeMillis() - tabAnimStartMs) / 360f, 0f, 1f)
+                    ? clamp((System.currentTimeMillis() - tabAnimStartMs) / (float) TAB_ANIM_MS, 0f, 1f)
                     : 1f;
             if (colorT >= 1f) tabPrevIndex = -1;
             for (int i = 0; i < 3; i++) {
@@ -1569,7 +1608,7 @@ public class MainActivity extends Activity {
         }
 
         void drawKeypad(Canvas c) {
-            float h = dp(300), y = getHeight() - h;
+            float h = dp(300) + bottomInsetPx, y = getHeight() - h;
             p.setStyle(Paint.Style.FILL); p.setColor(tabBgColor());
             c.drawRect(0, y, getWidth(), getHeight(), p);
             String[][] keys = {{"1","2","3"},{"4","5","6"},{"7","8","9"},{"","0","⌫"}};
@@ -2353,6 +2392,20 @@ public class MainActivity extends Activity {
             float x = e.getX(), y = e.getY();
             if (act == MotionEvent.ACTION_DOWN) {
                 downY = y; downX = x; downScroll = scrollY; draggingSlider = false;
+                // Bottom tabs switch on finger-DOWN so the slide starts
+                // the instant the user clicks (waiting for UP read as
+                // static/teleport on Chromebook mouse, user 2026-12-29).
+                if (!keypadOpen && y >= getHeight() - tabBarH()) {
+                    for (int i = hits.size() - 1; i >= 0; i--) {
+                        RectF r = (RectF) hits.get(i)[0];
+                        String a = (String) hits.get(i)[1];
+                        if (a.startsWith("tab:") && r.contains(x, y)) {
+                            tabDownFired = true;
+                            onAction(a);
+                            return true;
+                        }
+                    }
+                }
                 longPressFired = false;
                 if (helpTitle != null) {
                     // Tap outside the popup dismisses it (and eats the tap).
@@ -2369,9 +2422,9 @@ public class MainActivity extends Activity {
                     for (int i = hits.size() - 1; i >= 0; i--) {
                         RectF r = (RectF) hits.get(i)[0];
                         String a = (String) hits.get(i)[1];
-                        boolean inScroll = fy >= dp(64)
-                                && fy < getHeight() - dp(keypadOpen ? 300 : 78);
-                        float hy = inScroll ? fy + scrollY : fy;
+                        boolean inScroll = fy >= dp(64) + topInsetPx
+                                && fy < getHeight() - bottomBarH();
+                        float hy = inScroll ? fy + scrollY - topInsetPx : fy;
                         if (r.contains(fx, hy)) {
                             String key = helpKeyForAction(a);
                             String[] h = key == null ? null : HELP.get(key);
@@ -2390,7 +2443,7 @@ public class MainActivity extends Activity {
                 for (int i = hits.size() - 1; i >= 0; i--) {
                     RectF r = (RectF) hits.get(i)[0];
                     String a = (String) hits.get(i)[1];
-                    float hy = y < getHeight() - dp(keypadOpen ? 300 : 78) ? y + scrollY : y;
+                    float hy = y < getHeight() - bottomBarH() ? y + scrollY - topInsetPx : y;
                     if (a.startsWith("slider:") && r.contains(x, hy)) {
                         String[] parts = a.split(":");
                         sliderKey = parts[1];
@@ -2417,16 +2470,17 @@ public class MainActivity extends Activity {
             if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
                 longPressHandler.removeCallbacks(longPressRunnable);
                 if (longPressFired) { longPressFired = false; return true; }
-                if (act == MotionEvent.ACTION_CANCEL) return true;
+                if (act == MotionEvent.ACTION_CANCEL) { tabDownFired = false; return true; }
+                if (tabDownFired) { tabDownFired = false; return true; }
                 if (draggingSlider) { draggingSlider = false; return true; }
                 if (Math.abs(y - downY) > dp(14) && !keypadOpen) return true; // was a scroll
                 for (int i = hits.size() - 1; i >= 0; i--) {
                     RectF r = (RectF) hits.get(i)[0];
                     String a = (String) hits.get(i)[1];
-                    boolean inScrollArea = y >= dp(64)
-                            && y < getHeight() - dp(keypadOpen ? 300 : 78);
+                    boolean inScrollArea = y >= dp(64) + topInsetPx
+                            && y < getHeight() - bottomBarH();
                     float hy = a.startsWith("floating:") ? y
-                            : inScrollArea ? y + scrollY : y;
+                            : inScrollArea ? y + scrollY - topInsetPx : y;
                     if (r.contains(x, hy)) { onAction(a); return true; }
                 }
                 return true;
