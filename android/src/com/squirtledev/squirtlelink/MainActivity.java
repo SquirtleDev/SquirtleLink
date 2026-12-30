@@ -217,7 +217,7 @@ public class MainActivity extends Activity {
                 // TODO: Moonlight core pairing/session start goes here.
                 // Until it lands we say so — never fake-connect.
                 Toast.makeText(this,
-                        "Host found. Stream core not integrated yet (v1.0.4 scaffold).",
+                        "Host found. Stream core not integrated yet (v1.0.5 scaffold).",
                         Toast.LENGTH_LONG).show();
             } else {
                 foundHost = null;
@@ -266,7 +266,7 @@ public class MainActivity extends Activity {
             if (!joinConnecting) return;
             joinConnecting = false;
             joinMessage = "Couldn't reach the host. Guest broker isn't "
-                    + "integrated in v1.0.4 yet — code and permission are saved.";
+                    + "integrated in v1.0.5 yet — code and permission are saved.";
             view.invalidate();
         }, 3500);
     }
@@ -727,7 +727,7 @@ public class MainActivity extends Activity {
                     {"action", "Best defaults preset", "Apply", "best-defaults"},
                     {"action", "Reset all settings", "Reset", "reset-defaults"},
             });
-            drawWrapped(c, "Squirtle Link v1.0.4 (5) · settings save instantly and apply to the next stream. "
+            drawWrapped(c, "Squirtle Link v1.0.5 (6) · settings save instantly and apply to the next stream. "
                     + "Opacity, size, layout, deadzones, haptics, theme and stats apply in this app now; "
                     + "stream-engine values are saved into the session config for the core.",
                     x + dp(4), y + dp(16), w - dp(8), 12, SUB);
@@ -1229,7 +1229,7 @@ public class MainActivity extends Activity {
                 }
                 case "DUp": case "DDown": case "DLeft": case "DRight": {
                     // Plain shield petals at cardinal positions, no
-                    // arrows/glyphs inside, feathered edge only.
+                    // feathered edge, little DualSense arrow in each petal.
                     Path petal = petalPath(ct);
                     glossFillPaint(r, pr, 0f);
                     c.drawPath(petal, p);
@@ -1242,6 +1242,26 @@ public class MainActivity extends Activity {
                                 255, 255, 255));
                         c.drawPath(petal, p);
                     }
+                    p.setStrokeJoin(Paint.Join.MITER);
+                    // Little DualSense D-pad arrow: small subtle
+                    // triangle centered in the petal, pointing its
+                    // direction (user reference 2026-12-29).
+                    float adx = ct.name.equals("DLeft") ? -1 : ct.name.equals("DRight") ? 1 : 0;
+                    float ady = ct.name.equals("DUp") ? -1 : ct.name.equals("DDown") ? 1 : 0;
+                    float acx = ct.cx + adx * dp(5), acy = ct.cy + ady * dp(5);
+                    float as = dp(4.2f);
+                    Path arrow = new Path();
+                    arrow.moveTo(acx + adx * as, acy + ady * as);
+                    arrow.lineTo(acx - adx * as * 0.75f - ady * as * 0.85f,
+                            acy - ady * as * 0.75f - adx * as * 0.85f);
+                    arrow.lineTo(acx - adx * as * 0.75f + ady * as * 0.85f,
+                            acy - ady * as * 0.75f + adx * as * 0.85f);
+                    arrow.close();
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeJoin(Paint.Join.ROUND);
+                    p.setStrokeWidth(dp(1.3f));
+                    p.setColor(Color.argb(pr ? 235 : 175, 255, 255, 255));
+                    c.drawPath(arrow, p);
                     p.setStrokeJoin(Paint.Join.MITER);
                     break;
                 }
