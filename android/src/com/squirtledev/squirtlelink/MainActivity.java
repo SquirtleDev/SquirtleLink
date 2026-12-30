@@ -217,7 +217,7 @@ public class MainActivity extends Activity {
                 // TODO: Moonlight core pairing/session start goes here.
                 // Until it lands we say so — never fake-connect.
                 Toast.makeText(this,
-                        "Host found. Stream core not integrated yet (v1.0.3 scaffold).",
+                        "Host found. Stream core not integrated yet (v1.0.4 scaffold).",
                         Toast.LENGTH_LONG).show();
             } else {
                 foundHost = null;
@@ -266,7 +266,7 @@ public class MainActivity extends Activity {
             if (!joinConnecting) return;
             joinConnecting = false;
             joinMessage = "Couldn't reach the host. Guest broker isn't "
-                    + "integrated in v1.0.3 yet — code and permission are saved.";
+                    + "integrated in v1.0.4 yet — code and permission are saved.";
             view.invalidate();
         }, 3500);
     }
@@ -289,10 +289,11 @@ public class MainActivity extends Activity {
         final Set<String> pressed = new HashSet<>();
         final Map<Integer, String> pointerBtn = new HashMap<>();
         float lStickX = 0, lStickY = 0, rStickX = 0, rStickY = 0;
-        // Max thumb travel from ring center (dp). Slightly further
-        // than v1.0.1 (17) per user 2026-12-29; past-limit whitening
-        // starts beyond this new maximum.
-        static final float STICK_TRAVEL_DP = 20f;
+        // Max thumb travel from ring center (dp): 17 -> 20 -> 24
+        // (user 2026-12-29). Thumb center can pull well past the
+        // outer ring edge; input value clamps at this maximum and
+        // past-limit whitening starts beyond it.
+        static final float STICK_TRAVEL_DP = 24f;
         // Past-limit whitening: target 0..1 per stick, display value
         // eases toward it each frame (smooth, subtle, never glowing).
         float lStickOverTarget = 0, rStickOverTarget = 0;
@@ -726,7 +727,7 @@ public class MainActivity extends Activity {
                     {"action", "Best defaults preset", "Apply", "best-defaults"},
                     {"action", "Reset all settings", "Reset", "reset-defaults"},
             });
-            drawWrapped(c, "Squirtle Link v1.0.3 (4) · settings save instantly and apply to the next stream. "
+            drawWrapped(c, "Squirtle Link v1.0.4 (5) · settings save instantly and apply to the next stream. "
                     + "Opacity, size, layout, deadzones, haptics, theme and stats apply in this app now; "
                     + "stream-engine values are saved into the session config for the core.",
                     x + dp(4), y + dp(16), w - dp(8), 12, SUB);
@@ -1040,7 +1041,9 @@ public class MainActivity extends Activity {
                 l.add(new Ctrl((String) d[0], st.left + w * fx,
                         st.top + h * (Float) d[2], dp((Float) d[3]), dp((Float) d[4])));
             }
-            float dCx = st.left + w * (mirror ? 0.90f : 0.10f), dCy = st.top + h * 0.60f;
+            // D-pad center level with face diamond center (fy 0.56),
+            // petals at equal cardinal radius, symmetrical.
+            float dCx = st.left + w * (mirror ? 0.90f : 0.10f), dCy = st.top + h * 0.56f;
             // Petals lengthened radially a little (v1.0.2): radial
             // half-size 24->28dp and offset 26->27dp, width unchanged,
             // so outer ends reach further while the center gap stays.
