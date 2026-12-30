@@ -46,7 +46,7 @@ public class Streaming {
                         "http://" + ip + ":" + SUNSHINE_HTTP_PORT + "/serverinfo").openConnection();
                 c.setConnectTimeout(2500);
                 c.setReadTimeout(2500);
-                c.setRequestProperty("User-Agent", "SquirtleLink/1.0.0");
+                c.setRequestProperty("User-Agent", "SquirtleLink/1.0.1");
                 if (c.getResponseCode() == 200) {
                     StringBuilder sb = new StringBuilder();
                     try (BufferedReader r = new BufferedReader(
@@ -111,18 +111,15 @@ public class Streaming {
     }
 }
 
-/** Immutable stream settings snapshot (see Settings.sessionConfig). */
+/** Immutable stream settings snapshot (see Settings.sessionConfig).
+ *  Carries every persisted setting; the streaming core consumes this map
+ *  when integrated. Until then values are stored/applied to client UI
+ *  where applicable and never fake-claimed as live engine effects. */
 class SessionConfig {
-    final String codec, resolution;
-    final int fps, bitrateMbps, sharpenPct, opacityPct;
-    final boolean hdr, upscale, frameGen, haptics, gameAudio, mic;
-    SessionConfig(String codec, String resolution, int fps, int bitrateMbps,
-                  boolean hdr, boolean upscale, int sharpenPct, boolean frameGen,
-                  int opacityPct, boolean haptics, boolean gameAudio, boolean mic) {
-        this.codec = codec; this.resolution = resolution; this.fps = fps;
-        this.bitrateMbps = bitrateMbps; this.hdr = hdr; this.upscale = upscale;
-        this.sharpenPct = sharpenPct; this.frameGen = frameGen;
-        this.opacityPct = opacityPct; this.haptics = haptics;
-        this.gameAudio = gameAudio; this.mic = mic;
+    final java.util.Map<String, Object> values;
+    SessionConfig(java.util.Map<String, Object> values) {
+        this.values = java.util.Collections.unmodifiableMap(values);
     }
+    Object get(String k) { return values.get(k); }
+    public String toString() { return "SessionConfig" + values; }
 }
