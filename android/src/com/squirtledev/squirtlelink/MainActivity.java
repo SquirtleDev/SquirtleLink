@@ -217,7 +217,7 @@ public class MainActivity extends Activity {
                 // TODO: Moonlight core pairing/session start goes here.
                 // Until it lands we say so — never fake-connect.
                 Toast.makeText(this,
-                        "Host found. Stream core not integrated yet (v1.0.1 scaffold).",
+                        "Host found. Stream core not integrated yet (v1.0.3 scaffold).",
                         Toast.LENGTH_LONG).show();
             } else {
                 foundHost = null;
@@ -266,7 +266,7 @@ public class MainActivity extends Activity {
             if (!joinConnecting) return;
             joinConnecting = false;
             joinMessage = "Couldn't reach the host. Guest broker isn't "
-                    + "integrated in v1.0.1 yet — code and permission are saved.";
+                    + "integrated in v1.0.3 yet — code and permission are saved.";
             view.invalidate();
         }, 3500);
     }
@@ -289,6 +289,10 @@ public class MainActivity extends Activity {
         final Set<String> pressed = new HashSet<>();
         final Map<Integer, String> pointerBtn = new HashMap<>();
         float lStickX = 0, lStickY = 0, rStickX = 0, rStickY = 0;
+        // Max thumb travel from ring center (dp). Slightly further
+        // than v1.0.1 (17) per user 2026-12-29; past-limit whitening
+        // starts beyond this new maximum.
+        static final float STICK_TRAVEL_DP = 20f;
         // Past-limit whitening: target 0..1 per stick, display value
         // eases toward it each frame (smooth, subtle, never glowing).
         float lStickOverTarget = 0, rStickOverTarget = 0;
@@ -722,7 +726,7 @@ public class MainActivity extends Activity {
                     {"action", "Best defaults preset", "Apply", "best-defaults"},
                     {"action", "Reset all settings", "Reset", "reset-defaults"},
             });
-            drawWrapped(c, "Squirtle Link v1.0.1 (2) · settings save instantly and apply to the next stream. "
+            drawWrapped(c, "Squirtle Link v1.0.3 (4) · settings save instantly and apply to the next stream. "
                     + "Opacity, size, layout, deadzones, haptics, theme and stats apply in this app now; "
                     + "stream-engine values are saved into the session config for the core.",
                     x + dp(4), y + dp(16), w - dp(8), 12, SUB);
@@ -1015,16 +1019,18 @@ public class MainActivity extends Activity {
             boolean mirror = settings.layout().equals("Mirrored");
             List<Ctrl> l = new ArrayList<>();
             // helper via arrays: name, fx, fy, halfW(dp), halfH(dp)
+            // Sticks mirrored around PS logo (fx 0.5): 0.265 / 0.735,
+            // equal distance both sides, spaced clear of the logo.
             Object[][] defs = {
                     {"L2", 0.065f, 0.082f, 26f, 14f},
                     {"L1", 0.140f, 0.082f, 26f, 14f},
                     {"R1", 0.860f, 0.082f, 26f, 14f},
                     {"R2", 0.935f, 0.082f, 26f, 14f},
-                    {"Share", 0.368f, 0.10f, 10f, 16f},
-                    {"Options", 0.632f, 0.10f, 10f, 16f},
+                    {"Share", 0.368f, 0.10f, 27f, 12f},
+                    {"Options", 0.632f, 0.10f, 31f, 12f},
                     {"Touchpad", 0.5f, 0.10f, 50f, 18f},
-                    {"LStick", 0.215f, 0.76f, 31f, 31f},
-                    {"RStick", 0.688f, 0.76f, 31f, 31f},
+                    {"LStick", 0.265f, 0.76f, 31f, 31f},
+                    {"RStick", 0.735f, 0.76f, 31f, 31f},
                     {"PS", 0.5f, 0.855f, 15f, 12f},
                     {"Mute", 0.5f, 0.945f, 21f, 8.5f},
             };
@@ -1035,11 +1041,14 @@ public class MainActivity extends Activity {
                         st.top + h * (Float) d[2], dp((Float) d[3]), dp((Float) d[4])));
             }
             float dCx = st.left + w * (mirror ? 0.90f : 0.10f), dCy = st.top + h * 0.60f;
-            float dOff = dp(26);
-            l.add(new Ctrl("DUp", dCx, dCy - dOff, dp(20), dp(24)));
-            l.add(new Ctrl("DDown", dCx, dCy + dOff, dp(20), dp(24)));
-            l.add(new Ctrl("DLeft", dCx - dOff, dCy, dp(24), dp(20)));
-            l.add(new Ctrl("DRight", dCx + dOff, dCy, dp(24), dp(20)));
+            // Petals lengthened radially a little (v1.0.2): radial
+            // half-size 24->28dp and offset 26->27dp, width unchanged,
+            // so outer ends reach further while the center gap stays.
+            float dOff = dp(27);
+            l.add(new Ctrl("DUp", dCx, dCy - dOff, dp(20), dp(28)));
+            l.add(new Ctrl("DDown", dCx, dCy + dOff, dp(20), dp(28)));
+            l.add(new Ctrl("DLeft", dCx - dOff, dCy, dp(28), dp(20)));
+            l.add(new Ctrl("DRight", dCx + dOff, dCy, dp(28), dp(20)));
             float fCx = st.left + w * (mirror ? 0.125f : 0.875f), fCy = st.top + h * 0.56f;
             float fOffX = dp(36), fOffY = dp(40);
             l.add(new Ctrl("Triangle", fCx, fCy - fOffY, dp(22), dp(22)));
@@ -1131,8 +1140,8 @@ public class MainActivity extends Activity {
                 c.drawPath(rp, p);
             }
             // green status dot, top-left of stage
-            p.setColor(Color.argb(110, 34, 211, 95)); // translucent green
-            c.drawCircle(st.left + dp(14), st.top + dp(14), dp(4), p);
+            p.setColor(Color.argb(55, 34, 211, 95)); // small, more transparent green
+            c.drawCircle(st.left + dp(12), st.top + dp(12), dp(2.5f), p);
             if (settings.recording()) {
                 p.setColor(0xFFFF3B30);
                 c.drawCircle(st.right - dp(52), st.top + dp(14), dp(5), p);
@@ -1166,7 +1175,7 @@ public class MainActivity extends Activity {
             text(c, label, cx, lp.centerY() + dp(4.5f), 11, WHITE, false, Paint.Align.CENTER);
 
             // QA forced deflection (test hook) + whitening ease.
-            float travel = dp(17);
+            float travel = dp(STICK_TRAVEL_DP);
             if (!Float.isNaN(forceLStickX)) {
                 float ratio = (float) Math.hypot(forceLStickX, forceLStickY);
                 float cl = Math.min(1f, ratio);
@@ -1203,31 +1212,10 @@ public class MainActivity extends Activity {
                     break;
                 }
                 case "Share": case "Options": {
-                    glossRoundRect(c, r, ct.hw, pr);
-                    // Approved mock proportions: bold arrow up out of a
-                    // tray, both centered with clear margins in the pill.
-                    p.setShader(null); p.setStyle(Paint.Style.STROKE);
-                    p.setStrokeCap(Paint.Cap.ROUND);
-                    p.setStrokeWidth(dp(2.2f)); p.setColor(WHITE);
-                    if (ct.name.equals("Share")) {
-                        Path a = new Path();
-                        a.moveTo(ct.cx - dp(4.5f), ct.cy - dp(4));
-                        a.lineTo(ct.cx, ct.cy - dp(8.5f));
-                        a.lineTo(ct.cx + dp(4.5f), ct.cy - dp(4));
-                        a.moveTo(ct.cx, ct.cy - dp(8.5f));
-                        a.lineTo(ct.cx, ct.cy + dp(3.5f));
-                        a.moveTo(ct.cx - dp(5.5f), ct.cy + dp(1));
-                        a.lineTo(ct.cx - dp(5.5f), ct.cy + dp(8));
-                        a.lineTo(ct.cx + dp(5.5f), ct.cy + dp(8));
-                        a.lineTo(ct.cx + dp(5.5f), ct.cy + dp(1));
-                        c.drawPath(a, p);
-                    } else {
-                        for (int i = -1; i <= 1; i++)
-                            c.drawLine(ct.cx - dp(5), ct.cy + i * dp(5),
-                                    ct.cx + dp(5), ct.cy + i * dp(5), p);
-                    }
-                    p.setStrokeCap(Paint.Cap.BUTT);
-                    text(c, ct.name, ct.cx, ct.cy + ct.hh + dp(14), 11.5f, WHITE, false,
+                    // Text only, no glyph/icon (user 2026-12-29):
+                    // plain translucent pill with the word centered.
+                    glossRoundRect(c, r, ct.hh, pr);
+                    text(c, ct.name, ct.cx, ct.cy + dp(4.5f), 12, WHITE, false,
                             Paint.Align.CENTER);
                     break;
                 }
@@ -1258,19 +1246,22 @@ public class MainActivity extends Activity {
                     boolean left = ct.name.equals("LStick");
                     float ox = left ? lStickX : rStickX, oy = left ? lStickY : rStickY;
                     float over = left ? lStickOver : rStickOver;
-                    // outer ring: glossy edge only, see-through center
+                    // Pixel-snap the ring center and derive the thumb
+                    // center from that exact same point, so at rest
+                    // (ox=oy=0) thumb and ring are concentric to the
+                    // pixel. Single thumb edge (no inner second ring,
+                    // which read as off-center in v1.0.1).
+                    float scx = Math.round(ct.cx), scy = Math.round(ct.cy);
+                    float tcx = scx + ox, tcy = scy + oy;
                     Path ring = new Path();
-                    ring.addCircle(ct.cx, ct.cy, ct.hw, Path.Direction.CW);
+                    ring.addCircle(scx, scy, ct.hw, Path.Direction.CW);
                     glossEdge(c, ring, pr);
-                    // thumb: glossy disc; pulled past the limit it gets
-                    // slightly whiter (eased, subtle, never glowing)
-                    glossCircle(c, ct.cx + ox, ct.cy + oy, ct.hw * 0.66f, pr,
+                    // thumb: plain translucent disc; pulled past the
+                    // limit it gets slightly whiter (eased, subtle)
+                    glossCircle(c, tcx, tcy, ct.hw * 0.64f, pr,
                             over * 0.22f);
-                    p.setShader(null); p.setStyle(Paint.Style.STROKE);
-                    p.setStrokeWidth(dp(1.1f));
-                    p.setColor(Color.argb(120 + Math.round(70 * over), 255, 255, 255));
-                    c.drawCircle(ct.cx + ox, ct.cy + oy, ct.hw * 0.55f, p);
-                    text(c, left ? "L3" : "R3", ct.cx, ct.cy + ct.hh + dp(15), 12, WHITE,
+                    // L3/R3 inside the thumb center, moves with it.
+                    text(c, left ? "L3" : "R3", tcx, tcy + dp(4.5f), 12, WHITE,
                             false, Paint.Align.CENTER);
                     break;
                 }
@@ -1497,7 +1488,7 @@ public class MainActivity extends Activity {
                     if (name != null && name.endsWith("Stick")) {
                         float[] base = stickBase.get(id);
                         float dx = e.getX(i) - base[0], dy = e.getY(i) - base[1];
-                        float max = dp(17);
+                        float max = dp(STICK_TRAVEL_DP);
                         float len = (float) Math.hypot(dx, dy);
                         float overT = Math.max(0f, Math.min(1f, (len / max - 1f) / 0.35f));
                         if (name.equals("LStick")) lStickOverTarget = overT;
