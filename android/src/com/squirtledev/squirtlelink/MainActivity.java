@@ -217,7 +217,7 @@ public class MainActivity extends Activity {
                 // TODO: Moonlight core pairing/session start goes here.
                 // Until it lands we say so — never fake-connect.
                 Toast.makeText(this,
-                        "Host found. Stream core not integrated yet (v1.0.6 scaffold).",
+                        "Host found. Stream core not integrated yet (v1.0.8 scaffold).",
                         Toast.LENGTH_LONG).show();
             } else {
                 foundHost = null;
@@ -266,7 +266,7 @@ public class MainActivity extends Activity {
             if (!joinConnecting) return;
             joinConnecting = false;
             joinMessage = "Couldn't reach the host. Guest broker isn't "
-                    + "integrated in v1.0.6 yet — code and permission are saved.";
+                    + "integrated in v1.0.8 yet — code and permission are saved.";
             view.invalidate();
         }, 3500);
     }
@@ -727,7 +727,7 @@ public class MainActivity extends Activity {
                     {"action", "Best defaults preset", "Apply", "best-defaults"},
                     {"action", "Reset all settings", "Reset", "reset-defaults"},
             });
-            drawWrapped(c, "Squirtle Link v1.0.6 (7) · settings save instantly and apply to the next stream. "
+            drawWrapped(c, "Squirtle Link v1.0.8 (9) · settings save instantly and apply to the next stream. "
                     + "Opacity, size, layout, deadzones, haptics, theme and stats apply in this app now; "
                     + "stream-engine values are saved into the session config for the core.",
                     x + dp(4), y + dp(16), w - dp(8), 12, SUB);
@@ -1253,14 +1253,18 @@ public class MainActivity extends Activity {
                     float ady = ct.name.equals("DUp") ? -1 : ct.name.equals("DDown") ? 1 : 0;
                     float acx = ct.cx + adx * dp(16), acy = ct.cy + ady * dp(16);
                     Path arrow = new Path();
+                    // Height unchanged, wider/fatter (user
+                    // 2026-12-29): half-width 3.6 -> 4.7dp.
                     arrow.moveTo(acx + adx * dp(3.2f), acy + ady * dp(3.2f));
-                    arrow.lineTo(acx - adx * dp(2.2f) - ady * dp(3.6f),
-                            acy - ady * dp(2.2f) - adx * dp(3.6f));
-                    arrow.lineTo(acx - adx * dp(2.2f) + ady * dp(3.6f),
-                            acy - ady * dp(2.2f) + adx * dp(3.6f));
+                    arrow.lineTo(acx - adx * dp(2.2f) - ady * dp(4.7f),
+                            acy - ady * dp(2.2f) - adx * dp(4.7f));
+                    arrow.lineTo(acx - adx * dp(2.2f) + ady * dp(4.7f),
+                            acy - ady * dp(2.2f) + adx * dp(4.7f));
                     arrow.close();
                     p.setStyle(Paint.Style.FILL);
-                    p.setColor(Color.argb(pr ? 240 : 195, 255, 255, 255));
+                    // Subtle/transparent filled arrow (user
+                    // 2026-12-29): faint etched look, not bright.
+                    p.setColor(Color.argb(pr ? 165 : 105, 255, 255, 255));
                     c.drawPath(arrow, p);
                     break;
                 }
