@@ -29,6 +29,14 @@ public class Settings {
             p.edit().putBoolean("auto_bitrate", false)
                     .putBoolean("defaults_v109", true).apply();
         }
+        // v1.0.11: defaults are the best settings (highest quality,
+        // never lowered). One-time apply so test-tweaked values on
+        // existing installs return to best; identity/remaps/offsets
+        // are untouched by applyBestDefaults().
+        if (!p.contains("defaults_v111")) {
+            applyBestDefaults();
+            p.edit().putBoolean("defaults_v111", true).apply();
+        }
     }
 
     // Generic accessors (defaults supplied by caller / getters below)
@@ -92,6 +100,7 @@ public class Settings {
     public boolean turbo()     { return bool("turbo", false); }
     public boolean autoHideControls() { return bool("auto_hide_controls", true); }
     public String stickCurve() { return str("stick_curve", "Linear"); }
+    public boolean groupControls() { return bool("group_controls", true); }
     public String remap(String button) { return str("remap_" + button, button); }
 
     // ---- Audio / voice ----
@@ -151,7 +160,7 @@ public class Settings {
         e.putInt("gyro_sens", 100); e.putBoolean("haptics", true);
         e.putInt("haptics_intensity", 70); e.putBoolean("macros", false);
         e.putBoolean("turbo", false); e.putBoolean("auto_hide_controls", true);
-        e.putString("stick_curve", "Linear");
+        e.putString("stick_curve", "Linear"); e.putBoolean("group_controls", true);
         e.putBoolean("game_audio", true); e.putInt("game_volume", 100);
         e.putBoolean("mic", true); e.putBoolean("voice_chat", true);
         e.putString("voice_join", "Muted");
@@ -203,7 +212,7 @@ public class Settings {
         m.put("haptics", haptics()); m.put("hapticsIntensity", hapticsIntensity());
         m.put("macros", macros()); m.put("turbo", turbo());
         m.put("autoHideControls", autoHideControls());
-        m.put("stickCurve", stickCurve());
+        m.put("stickCurve", stickCurve()); m.put("groupControls", groupControls());
         m.put("gameAudio", gameAudio()); m.put("gameVolumePct", gameVolumePct());
         m.put("mic", mic()); m.put("voiceChat", voiceChat());
         m.put("voiceJoin", voiceJoin());
