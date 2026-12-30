@@ -5,25 +5,55 @@ Separate jailbreak/local PS streaming client. Phone plays own PS5 locally
 streams by 8-digit code. Hosting itself lives on the PS5 (separate worker).
 iOS port follows via CONVERSION.md parity contract.
 
-- Package `com.squirtledev.squirtlelink`, v1.0.0 (1), name "Squirtle Link"
+- Package `com.squirtledev.squirtlelink`, v1.0.1 (2), name "Squirtle Link"
 - Build: `./build.sh` (manual aapt2 → javac → d8 → zipalign → apksigner,
   same route as SquirtleStation/android; own preserved keystore
-  `squirtlelink.keystore`, password in `signing.properties` chmod 600)
-- Output: `~/workspace/your_files/SquirtleLink-v1.0.0-android.apk`
-- Preview: `python3 preview/render_preview.py` →
-  `~/workspace/your_files/SquirtleLink-preview-v1.0.0.png`
-  (host render labeled PREVIEW, not a device screenshot)
+  `squirtlelink.keystore`, password in `signing.properties` chmod 600 —
+  neither is ever committed)
+- Output: `~/workspace/your_files/SquirtleLink-v1.0.1-android.apk`
 
-## Real vs stub (v1.0.0 scaffold)
+## v1.0.1
 
-Real: all screens/settings persisted (deep-study defaults), approved
-touch controls interactive (multi-touch, pressed states, draggable
-sticks, haptics), host discovery probe (HTTP serverinfo :47989 against
-manual IP, honest found/not-found), join code/permission/voice state.
+- Real PlayStation-app assets only (extracted in SquirtleStation, copied
+  verbatim into `assets/`): `ps-logo.png` 2048x1584, `icon_gear.png`,
+  `icon_headset.png`, `icon_bell.png`, `tab_play.png`, `tab_search.png`
+  (288x288), `tab_social.png` 1152x1152. Drawn with stepwise downscale +
+  filtered bitmap + tint, no boxed backgrounds, no invented icons.
+- Full grouped Settings (61 rows): Video, Latency & Network, Controls,
+  Audio & Voice, Guest & Host, App — defaults from `docs/DEFAULTS.md`.
+  Every value persists (SharedPreferences) and is copied into
+  `SessionConfig`. Long-press any setting for a small bottom pill
+  explaining it (translucent dark, no outline, auto-dismiss).
+  Button remapping screen stores per-button mapping. Best-defaults
+  preset + reset included. No AV1 / 120 fps capture / mic-injection
+  options (PS5 cannot do them).
+- Settings that apply visibly in this client now: opacity, control
+  size/layout, deadzones, stick curve, haptics + intensity, theme,
+  stats overlay, display fit, keep-screen-on, recording indicator.
+  Stream-engine values are stored into the session config for the core
+  and are not claimed as live until it lands.
+- Gameplay controls: plain translucent flat style with soft feathered
+  white edge (PS4 Remote Play reference), no reflections. Wedge/petal
+  D-pad (no arrows), face diamond at reference spacing, smaller
+  buttons, thinner Share/Options pills, touchpad shape with no label,
+  smaller PS/Mute, translucent green session dot, sticks centered.
+  Pulling a stick a little past its limit makes the thumb slightly
+  whiter (eased, subtle). Landscape 844:390 stage letterboxes in
+  portrait windows instead of squishing/overlapping.
+- QA hooks (intent extras): `--ei screen N`, `--ei scroll N`,
+  `--es set key=value`, `--es help <key>`, `--ef lstickx/rstickx …`.
+
+## Real vs stub
+
+Real: all screens/settings persisted, touch controls interactive
+(multi-touch, pressed states, draggable sticks, haptics), host discovery
+probe (HTTP serverinfo :47989 against manual IP, honest found/not-found),
+join code/permission/voice state, remapping, help pills.
 
 Stub (labeled in-app, never fake-connected): Moonlight protocol core
 (pairing/session/decode/input), guest broker path, PS5 host app.
 Network stats show "—" until a real session exists.
 
-Verification: host build + APK inspect + preview render QA vs mocks.
-NOT device/Chromebook-verified yet, streaming NOT proven.
+Verification: Chromebook-verified 2026-12-29 (install -r, every screen +
+settings sections + gameplay + long-press pill + toggle/persistence/
+theme/stats + discovery probe screenshots). Streaming core NOT proven.
