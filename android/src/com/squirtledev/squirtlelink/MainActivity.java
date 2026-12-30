@@ -11,6 +11,8 @@ import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -22,6 +24,9 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.content.Intent;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.widget.EditText;
 import android.widget.Toast;
 
@@ -47,7 +52,39 @@ public class MainActivity extends Activity {
 
     Settings settings;
     LinkView view;
-    Bitmap psLogo;
+    Bitmap psLogo, iconGear, iconHeadset, iconBell, tabPlay, tabSearch, tabSocial;
+    final java.util.Map<String, Bitmap> scaledCache = new HashMap<>();
+
+    Bitmap loadAsset(String name) {
+        try (InputStream in = getAssets().open(name)) {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            return BitmapFactory.decodeStream(in, null, o);
+        } catch (Exception e) { return null; }
+    }
+
+    /** Stepwise high-quality downscale: halve until within 2x of target,
+     *  then one filtered scale. Prevents pixelated/shimmering icons when
+     *  drawing 288px/2048px PS-app assets at small sizes. Cached. */
+    Bitmap scaled(Bitmap src, int targetW, int targetH) {
+        if (src == null || targetW <= 0 || targetH <= 0) return src;
+        String key = System.identityHashCode(src) + ":" + targetW + "x" + targetH;
+        Bitmap hit = scaledCache.get(key);
+        if (hit != null) return hit;
+        Bitmap cur = src;
+        while (cur.getWidth() > targetW * 2 && cur.getHeight() > targetH * 2) {
+            Bitmap half = Bitmap.createScaledBitmap(cur,
+                    Math.max(targetW, cur.getWidth() / 2),
+                    Math.max(targetH, cur.getHeight() / 2), true);
+            if (cur != src) cur.recycle();
+            cur = half;
+        }
+        Bitmap out = (cur.getWidth() == targetW && cur.getHeight() == targetH)
+                ? cur : Bitmap.createScaledBitmap(cur, targetW, targetH, true);
+        if (cur != src && cur != out) cur.recycle();
+        scaledCache.put(key, out);
+        return out;
+    }
 
     // Screen state
     int screen = 0;                 // 0 Connect, 1 Join, 2 Settings, 3 Gameplay
@@ -57,36 +94,112 @@ public class MainActivity extends Activity {
     boolean joinConnecting = false;
     String joinMessage = null;
     boolean keypadOpen = false;
+    // Long-press help popup (in-app card, not a notification)
+    String helpTitle = null, helpText = null;
+    final Handler helpHandler = new Handler(Looper.getMainLooper());
+    Runnable helpDismiss;
+
+    /** Bottom pill popup: translucent dark, white text, no outline.
+     *  Auto-dismisses after ~3s; tap dismisses sooner. */
+    void showHelp(String title, String text) {
+        helpTitle = title; helpText = text;
+        if (helpDismiss != null) helpHandler.removeCallbacks(helpDismiss);
+        helpDismiss = () -> { helpTitle = null; helpText = null; view.invalidate(); };
+        helpHandler.postDelayed(helpDismiss, 3200);
+        view.invalidate();
+    }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         settings = new Settings(this);
-        try (InputStream in = getAssets().open("ps-logo.png")) {
-            psLogo = BitmapFactory.decodeStream(in);
-        } catch (Exception ignored) { }
+        // Real PlayStation-app assets (extracted in SquirtleStation,
+        // copied verbatim): ps-logo 2048x1584, icons 288x288 RGBA white
+        // glyphs on transparent, tab_social 1152x1152. No invented icons.
+        psLogo = loadAsset("ps-logo.png");
+        iconGear = loadAsset("icon_gear.png");
+        iconHeadset = loadAsset("icon_headset.png");
+        iconBell = loadAsset("icon_bell.png");
+        tabPlay = loadAsset("tab_play.png");
+        tabSearch = loadAsset("tab_search.png");
+        tabSocial = loadAsset("tab_social.png");
         view = new LinkView(this);
         setContentView(view);
-        if (getIntent() != null && getIntent().hasExtra("screen")) {
-            showScreen(getIntent().getIntExtra("screen", 0));
+        handleIntent(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntent(intent);
+    }
+
+    /** Automation/QA extras (also usable by deep links):
+     *  --ei screen N (0 Connect 1 Join 2 Settings 3 Gameplay 4 Remap)
+     *  --ei scroll N (dp, applied after layout)
+     *  --es set key=value (bool/int/string, persisted like a UI change) */
+    void handleIntent(Intent intent) {
+        if (intent == null) return;
+        if (intent.hasExtra("set")) {
+            String kv = intent.getStringExtra("set");
+            if (kv != null && kv.contains("=")) {
+                String k = kv.substring(0, kv.indexOf('=')).trim();
+                String v = kv.substring(kv.indexOf('=') + 1).trim().replace("%20", " ");
+                if (v.equals("true") || v.equals("false")) settings.put(k, Boolean.parseBoolean(v));
+                else {
+                    try { settings.put(k, Integer.parseInt(v)); }
+                    catch (NumberFormatException e) { settings.put(k, v); }
+                }
+            }
         }
+        if (intent.hasExtra("lstickx")) {
+            view.forceLStickX = intent.getFloatExtra("lstickx", 0);
+            view.forceLStickY = intent.getFloatExtra("lsticky", 0);
+        }
+        if (intent.hasExtra("rstickx")) {
+            view.forceRStickX = intent.getFloatExtra("rstickx", 0);
+            view.forceRStickY = intent.getFloatExtra("rsticky", 0);
+        }
+        if (intent.hasExtra("help")) {
+            String[] h = LinkView.HELP.get(intent.getStringExtra("help"));
+            if (h != null) view.post(() -> showHelp(h[0], h[1]));
+        }
+        if (intent.hasExtra("screen")) showScreen(intent.getIntExtra("screen", 0));
+        if (intent.hasExtra("scroll")) {
+            final int dpScroll = intent.getIntExtra("scroll", 0);
+            view.post(() -> { view.scrollY = dpScroll * view.u; view.invalidate(); });
+        }
+        view.invalidate();
     }
 
     void showScreen(int s) {
         screen = s;
         keypadOpen = false;
+        if (view != null) view.scrollY = 0; // every screen starts at top
         if (s == 3) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (settings.keepScreenOn())
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
-        view.invalidate();
+        if (view != null) view.invalidate();
     }
 
     void haptic() {
-        if (settings.haptics())
-            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        if (!settings.haptics()) return;
+        int intensity = settings.hapticsIntensity();
+        if (intensity <= 0) return;
+        try {
+            Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (v != null && v.hasVibrator()) {
+                long ms = 4 + Math.round(intensity * 0.22f); // 5..26 ms
+                int amp = Math.max(1, Math.min(255, Math.round(255 * intensity / 100f)));
+                v.vibrate(VibrationEffect.createOneShot(ms, amp));
+                return;
+            }
+        } catch (Exception ignored) { }
+        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
     }
 
     void playMyPs5() {
@@ -104,7 +217,7 @@ public class MainActivity extends Activity {
                 // TODO: Moonlight core pairing/session start goes here.
                 // Until it lands we say so — never fake-connect.
                 Toast.makeText(this,
-                        "Host found. Stream core not integrated yet (v1.0.0 scaffold).",
+                        "Host found. Stream core not integrated yet (v1.0.1 scaffold).",
                         Toast.LENGTH_LONG).show();
             } else {
                 foundHost = null;
@@ -153,7 +266,7 @@ public class MainActivity extends Activity {
             if (!joinConnecting) return;
             joinConnecting = false;
             joinMessage = "Couldn't reach the host. Guest broker isn't "
-                    + "integrated in v1.0.0 yet — code and permission are saved.";
+                    + "integrated in v1.0.1 yet — code and permission are saved.";
             view.invalidate();
         }, 3500);
     }
@@ -164,6 +277,10 @@ public class MainActivity extends Activity {
         final List<Object[]> hits = new ArrayList<>(); // {RectF, action}
         float u;                 // dp unit = width/390 portrait
         float scrollY = 0, downY = 0, downScroll = 0;
+        float downX = 0;
+        boolean longPressFired = false;
+        final Handler longPressHandler = new Handler(Looper.getMainLooper());
+        Runnable longPressRunnable;
         boolean draggingSlider = false;
         String sliderKey = null;
         float sliderMin, sliderMax;
@@ -172,11 +289,55 @@ public class MainActivity extends Activity {
         final Set<String> pressed = new HashSet<>();
         final Map<Integer, String> pointerBtn = new HashMap<>();
         float lStickX = 0, lStickY = 0, rStickX = 0, rStickY = 0;
+        // Past-limit whitening: target 0..1 per stick, display value
+        // eases toward it each frame (smooth, subtle, never glowing).
+        float lStickOverTarget = 0, rStickOverTarget = 0;
+        float lStickOver = 0, rStickOver = 0;
+        // QA test hook: forced deflection in units of stick travel
+        // (--ef lstickx 1.3 = pulled 30% past the limit). NaN = off.
+        float forceLStickX = Float.NaN, forceLStickY = 0;
+        float forceRStickX = Float.NaN, forceRStickY = 0;
         final Map<Integer, float[]> stickBase = new HashMap<>();
 
         LinkView(Context c) { super(c); setBackgroundColor(BG); }
 
         float dp(float v) { return v * u; }
+
+        // Theme applies visibly to every screen background/card.
+        int bgColor() {
+            String t = settings.theme();
+            return t.equals("PS Blue") ? 0xFF061A38 : t.equals("Black") ? 0xFF000000 : BG;
+        }
+        int cardColor() {
+            String t = settings.theme();
+            return t.equals("PS Blue") ? 0xFF0E2C55 : t.equals("Black") ? 0xFF101216 : CARD;
+        }
+        int card2Color() {
+            String t = settings.theme();
+            return t.equals("PS Blue") ? 0xFF163A6B : t.equals("Black") ? 0xFF1A1E24 : CARD2;
+        }
+
+        /** Draw a real PS-app icon centered at (cx,cy), tinted, no box.
+         *  Source is pre-scaled stepwise (see scaled()) + FILTER_BITMAP. */
+        void drawIcon(Canvas c, Bitmap icon, float cx, float cy, float sizeDp, int tint) {
+            if (icon == null) return;
+            float size = dp(sizeDp);
+            float aspect = (float) icon.getWidth() / icon.getHeight();
+            float w = aspect >= 1 ? size : size * aspect;
+            float h = aspect >= 1 ? size / aspect : size;
+            Bitmap bmp = scaled(icon, Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+            Paint ip = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            ip.setColorFilter(new PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN));
+            c.drawBitmap(bmp, cx - w / 2, cy - h / 2, ip);
+        }
+        void drawLogo(Canvas c, float x, float y, float hDp, int alpha) {
+            if (psLogo == null) return;
+            float h = dp(hDp), w = h * psLogo.getWidth() / psLogo.getHeight();
+            Bitmap bmp = scaled(psLogo, Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+            Paint lp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            lp.setAlpha(alpha);
+            c.drawBitmap(bmp, x, y, lp);
+        }
 
         void text(Canvas c, String s, float x, float y, float size, int color,
                   boolean bold, Paint.Align align) {
@@ -201,19 +362,30 @@ public class MainActivity extends Activity {
         void hit(RectF r, String action) { hits.add(new Object[]{r, action}); }
 
         @Override protected void onDraw(Canvas c) {
-            u = (screen == 3 ? getHeight() : getWidth()) / 390f;
+            u = (screen == 3 ? Math.min(getWidth(), getHeight()) : getWidth()) / 390f;
+            if (screen == 3) // gameplay unit scales with control-size setting
+                u = stageScale() * settings.controlSizePct() / 100f
+                        * (settings.layout().equals("Compact") ? 0.85f : 1f);
             hits.clear();
-            c.drawColor(BG);
+            c.drawColor(bgColor());
             if (screen == 3) { drawGameplay(c); return; }
             drawHeader(c);
             c.save();
             c.clipRect(0, dp(64), getWidth(), getHeight() - dp(keypadOpen ? 300 : 78));
             c.translate(0, -scrollY);
             float endY = screen == 0 ? drawConnect(c)
-                    : screen == 1 ? drawJoin(c) : drawSettings(c);
+                    : screen == 1 ? drawJoin(c)
+                    : screen == 4 ? drawRemap(c) : drawSettings(c);
             c.restore();
-            maxScroll = Math.max(0, endY - (getHeight() - dp(64) - dp(78)));
+            // Content coords are absolute; visible bottom sits above the
+            // tab bar. +padding so the last card clears the tab bar fully
+            // instead of being cut by it (v1.0.0 Hosting-card bug).
+            float visibleBottom = getHeight() - dp(keypadOpen ? 300 : 78);
+            maxScroll = Math.max(0, endY + dp(28) - visibleBottom);
+            if (scrollY > maxScroll) { scrollY = maxScroll; postInvalidate(); }
+            if (scrollY < 0) { scrollY = 0; postInvalidate(); }
             if (keypadOpen) drawKeypad(c); else drawTabBar(c);
+            drawHelpPopup(c);
         }
         float maxScroll = 0;
 
@@ -221,20 +393,14 @@ public class MainActivity extends Activity {
             float x = dp(22);
             if (psLogo != null) {
                 float h = dp(30), w = h * psLogo.getWidth() / psLogo.getHeight();
-                c.drawBitmap(psLogo, null, new RectF(x, dp(18), x + w, dp(18) + h), p);
+                drawLogo(c, x, dp(18), 30, 255);
                 x += w + dp(12);
             }
             text(c, "Squirtle Link", x, dp(34), 19, WHITE, true, Paint.Align.LEFT);
             text(c, "Jailbreak streaming", x, dp(52), 12.5f, SUB, false, Paint.Align.LEFT);
-            // gear
+            // Real PS-app gear icon (icon_gear.png), no invented sun-gear.
             float gx = getWidth() - dp(40), gy = dp(34);
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(WHITE);
-            c.drawCircle(gx, gy, dp(7), p);
-            for (int i = 0; i < 8; i++) {
-                double a = i * Math.PI / 4;
-                c.drawLine(gx + (float) Math.cos(a) * dp(9), gy + (float) Math.sin(a) * dp(9),
-                        gx + (float) Math.cos(a) * dp(12), gy + (float) Math.sin(a) * dp(12), p);
-            }
+            drawIcon(c, iconGear, gx, gy, 27, WHITE);
             hit(new RectF(gx - dp(24), gy - dp(24), gx + dp(24), gy + dp(24)), "tab:2");
         }
 
@@ -273,10 +439,7 @@ public class MainActivity extends Activity {
             }
             if (psLogo != null) { // faint watermark, right side of card art
                 float lh = dp(96), lw2 = lh * psLogo.getWidth() / psLogo.getHeight();
-                p.setAlpha(46);
-                c.drawBitmap(psLogo, null, new RectF(x + w - lw2 - dp(18), y + dp(14),
-                        x + w - dp(18), y + dp(14) + lh), p);
-                p.setAlpha(255);
+                drawLogo(c, x + w - lw2 - dp(18), y + dp(14), 96, 46);
             }
             // status overlay bar
             rrect(c, new RectF(x, y + dp(92), x + w, y + dp(156)), 0, 0xB3000000);
@@ -308,15 +471,15 @@ public class MainActivity extends Activity {
             float cw = (w - dp(20)) / 3f;
             for (int i = 0; i < 3; i++) {
                 RectF ch = new RectF(x + i * (cw + dp(10)), y, x + i * (cw + dp(10)) + cw, y + dp(56));
-                rrect(c, ch, 16, CARD);
+                rrect(c, ch, 16, cardColor());
                 text(c, chips[i][0], ch.left + dp(14), y + dp(26), 16, WHITE, true, Paint.Align.LEFT);
                 text(c, chips[i][1], ch.left + dp(14), y + dp(45), 12.5f, SUB, false, Paint.Align.LEFT);
             }
             y += dp(56 + 14);
             // Join card
             RectF join = new RectF(x, y, x + w, y + dp(76));
-            rrect(c, join, 20, CARD);
-            drawMagnifier(c, x + dp(34), y + dp(38), WHITE);
+            rrect(c, join, 20, cardColor());
+            drawIcon(c, tabSearch, x + dp(34), y + dp(38), 30, WHITE);
             text(c, "Join a Stream", x + dp(64), y + dp(35), 18, WHITE, true, Paint.Align.LEFT);
             text(c, "Enter a host code", x + dp(64), y + dp(57), 13.5f, SUB, false, Paint.Align.LEFT);
             chevron(c, x + w - dp(26), y + dp(38));
@@ -324,8 +487,8 @@ public class MainActivity extends Activity {
             y += dp(76 + 14);
             // Hosting card
             RectF host = new RectF(x, y, x + w, y + dp(104));
-            rrect(c, host, 20, CARD);
-            drawGamepad(c, x + dp(34), y + dp(34), WHITE);
+            rrect(c, host, 20, cardColor());
+            drawIcon(c, tabPlay, x + dp(34), y + dp(36), 34, WHITE);
             text(c, "Hosting on PS5", x + dp(64), y + dp(40), 18, WHITE, true, Paint.Align.LEFT);
             text(c, "Start hosting from the console", x + dp(64), y + dp(62), 13.5f, SUB,
                     false, Paint.Align.LEFT);
@@ -341,34 +504,13 @@ public class MainActivity extends Activity {
                 y += dp(26);
             }
             RectF prev = new RectF(x, y, x + w, y + dp(52));
-            rrect(c, prev, 26, CARD2);
+            rrect(c, prev, 26, card2Color());
             text(c, "Preview touch controls", prev.centerX(), prev.centerY() + dp(5.5f),
                     15.5f, WHITE, true, Paint.Align.CENTER);
             hit(prev, "preview-controls");
             return y + dp(52 + 24);
         }
 
-        void drawMagnifier(Canvas c, float cx, float cy, int color) {
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2.4f)); p.setColor(color);
-            c.drawCircle(cx - dp(3), cy - dp(3), dp(8), p);
-            c.drawLine(cx + dp(3), cy + dp(3), cx + dp(11), cy + dp(11), p);
-        }
-        void drawGamepad(Canvas c, float cx, float cy, int color) {
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2.2f)); p.setColor(color);
-            Path gp = new Path();
-            gp.moveTo(cx - dp(13), cy + dp(8));
-            gp.cubicTo(cx - dp(16), cy - dp(6), cx - dp(10), cy - dp(11), cx - dp(4), cy - dp(8));
-            gp.lineTo(cx + dp(4), cy - dp(8));
-            gp.cubicTo(cx + dp(10), cy - dp(11), cx + dp(16), cy - dp(6), cx + dp(13), cy + dp(8));
-            gp.cubicTo(cx + dp(11), cy + dp(13), cx + dp(6), cy + dp(11), cx + dp(4), cy + dp(7));
-            gp.lineTo(cx - dp(4), cy + dp(7));
-            gp.cubicTo(cx - dp(6), cy + dp(11), cx - dp(11), cy + dp(13), cx - dp(13), cy + dp(8));
-            gp.close();
-            c.drawPath(gp, p);
-            p.setStyle(Paint.Style.FILL);
-            c.drawCircle(cx - dp(6), cy - dp(1), dp(1.8f), p);
-            c.drawCircle(cx + dp(6), cy - dp(1), dp(1.8f), p);
-        }
         void chevron(Canvas c, float cx, float cy) {
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2.2f)); p.setColor(SUB);
             Path ch = new Path();
@@ -380,12 +522,12 @@ public class MainActivity extends Activity {
         // ---------- Join ----------
         float drawJoin(Canvas c) {
             titleBlock(c, "Join a Stream", "Ask the host for their 8-digit code.");
-            float x = dp(22), w = getWidth() - dp(44), y = dp(172);
+            float x = dp(22), w = getWidth() - dp(44), y = dp(166);
             String code = settings.joinCode();
             float bw = (w - dp(7 * 8)) / 8f;
             for (int i = 0; i < 8; i++) {
                 RectF b = new RectF(x + i * (bw + dp(8)), y, x + i * (bw + dp(8)) + bw, y + dp(58));
-                rrect(c, b, 13, CARD2);
+                rrect(c, b, 13, card2Color());
                 if (i == code.length() && keypadOpen) {
                     p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.8f)); p.setColor(BLUE);
                     c.drawRoundRect(b, dp(13), dp(13), p);
@@ -401,7 +543,7 @@ public class MainActivity extends Activity {
             y += dp(36);
             // Request card
             RectF card = new RectF(x, y, x + w, y + dp(196));
-            rrect(c, card, 22, CARD);
+            rrect(c, card, 22, cardColor());
             if (joinConnecting) {
                 float cx = x + dp(46), cy = y + dp(52);
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(4)); p.setColor(BLUE);
@@ -435,13 +577,10 @@ public class MainActivity extends Activity {
             y += dp(196 + 14);
             // Voice card
             RectF voice = new RectF(x, y, x + w, y + dp(76));
-            rrect(c, voice, 20, CARD);
+            rrect(c, voice, 20, cardColor());
+            drawIcon(c, iconHeadset, x + dp(34), y + dp(38), 32, WHITE);
             text(c, "Voice chat", x + dp(64), y + dp(35), 17, WHITE, true, Paint.Align.LEFT);
             text(c, "Talk with the host", x + dp(64), y + dp(57), 13.5f, SUB, false, Paint.Align.LEFT);
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2.2f)); p.setColor(WHITE);
-            c.drawArc(new RectF(x + dp(22), y + dp(22), x + dp(48), y + dp(52)), 180, 180, false, p);
-            rrect(c, new RectF(x + dp(20), y + dp(36), x + dp(27), y + dp(50)), 3, WHITE);
-            rrect(c, new RectF(x + dp(43), y + dp(36), x + dp(50), y + dp(50)), 3, WHITE);
             drawToggle(c, x + w - dp(76), y + dp(22), settings.voiceChat());
             hit(new RectF(x + w - dp(90), y, x + w, y + dp(76)), "toggle:voice_chat");
             y += dp(76 + 16);
@@ -451,7 +590,7 @@ public class MainActivity extends Activity {
             }
             RectF main = new RectF(x, y, x + w, y + dp(54));
             if (joinConnecting) {
-                rrect(c, main, 27, CARD2);
+                rrect(c, main, 27, card2Color());
                 text(c, "Cancel request", main.centerX(), main.centerY() + dp(6), 16, WHITE,
                         true, Paint.Align.CENTER);
                 hit(main, "join-cancel");
@@ -498,32 +637,129 @@ public class MainActivity extends Activity {
         }
 
         // ---------- Settings ----------
+        // Row forms:
+        //  {"value", label, display, key, String[] options}   tap cycles
+        //  {"valueInt", label, display, key, int[] options}   tap cycles
+        //  {"toggle", label, subOrNull, key, Boolean}
+        //  {"slider", label, display, key, min, max, val}
+        //  {"action", label, display, action}
+        //  {"info", label, display, null}
+        // Every row persists to SharedPreferences + SessionConfig.
         float drawSettings(Canvas c) {
-            titleBlock(c, "Settings", "Stream quality and controls.");
+            titleBlock(c, "Settings", "Every streaming setting. Best defaults on.");
             float x = dp(22), w = getWidth() - dp(44), y = dp(172);
+
             y = section(c, x, w, y, "VIDEO", new Object[][]{
-                    {"value", "Resolution", settings.resolution(), "cycle:resolution"},
-                    {"value", "Frame rate", settings.fps() + " fps", "cycle:fps"},
-                    {"value", "Codec", settings.codec(), "cycle:codec"},
+                    {"value", "Resolution", settings.resolution(), "resolution", new String[]{"720p", "1080p", "1440p"}},
+                    {"valueInt", "Frame rate", settings.fps() + " fps", "fps", new int[]{30, 60}},
+                    {"value", "Codec", settings.codec(), "codec", new String[]{"HEVC", "H.264"}},
                     {"slider", "Bitrate", settings.bitrateMbps() + " Mbps", "bitrate", 5, 100, settings.bitrateMbps()},
-                    {"toggle", "HDR", null, "hdr", settings.hdr()},
-                    {"toggle", "Upscale (FSR)", null, "upscale", settings.upscale()},
+                    {"toggle", "Auto bitrate", null, "auto_bitrate", settings.autoBitrate()},
+                    {"slider", "Auto cap (guest)", settings.bitrateCap() + " Mbps", "bitrate_cap", 5, 50, settings.bitrateCap()},
+                    {"slider", "Auto floor (guest)", settings.bitrateFloor() + " Mbps", "bitrate_floor", 3, 30, settings.bitrateFloor()},
+                    {"toggle", "HDR", "generic metadata", "hdr", settings.hdr()},
+                    {"value", "Upscale", settings.upscaleMode(), "upscale_mode", new String[]{"FSR", "Off"}},
                     {"slider", "Sharpen (RCAS)", settings.sharpenPct() + "%", "sharpen", 0, 100, settings.sharpenPct()},
-                    {"toggle", "Frame generation", null, "framegen", settings.frameGen()},
+                    {"toggle", "Debanding", null, "debanding", settings.debanding()},
+                    {"toggle", "Frame generation", "+1 frame", "framegen", settings.frameGen()},
+                    {"value", "Display fit", settings.displayFit(), "display_fit", new String[]{"Fit", "Fill", "Stretch"}},
+            });
+            y = section(c, x, w, y, "LATENCY & NETWORK", new Object[][]{
+                    {"slider", "FEC", settings.fecPct() + "%", "fec", 0, 50, settings.fecPct()},
+                    {"slider", "Jitter buffer", settings.jitterMs() + " ms", "jitter_ms", 0, 100, settings.jitterMs()},
+                    {"toggle", "Packet pacing", null, "pacing", settings.pacing()},
+                    {"value", "Congestion control", settings.congestion(), "congestion", new String[]{"Delay-based", "Loss-based", "Off"}},
+                    {"valueInt", "Input rate", settings.inputRateHz() + " Hz", "input_rate", new int[]{60, 120, 240}},
+                    {"toggle", "Redundant input", "x2 WAN", "redundant_input", settings.redundantInput()},
+                    {"toggle", "Retransmit (NACK)", "deadline", "nack", settings.nack()},
+                    {"toggle", "V-Sync", null, "vsync", settings.vsync()},
+                    {"value", "Frame pacing", settings.framePacing(), "frame_pacing", new String[]{"Lowest latency", "Smooth"}},
             });
             y = section(c, x, w, y, "CONTROLS", new Object[][]{
-                    {"info", "Touch layout", "DualSense", null},
+                    {"value", "Touch layout", settings.layout(), "layout", new String[]{"DualSense", "Compact", "Mirrored"}},
                     {"slider", "Button opacity", settings.opacityPct() + "%", "opacity", 20, 100, settings.opacityPct()},
+                    {"slider", "Control size", settings.controlSizePct() + "%", "control_size", 70, 130, settings.controlSizePct()},
+                    {"slider", "Deadzone L stick", settings.deadzoneL() + "%", "deadzone_l", 0, 40, settings.deadzoneL()},
+                    {"slider", "Deadzone R stick", settings.deadzoneR() + "%", "deadzone_r", 0, 40, settings.deadzoneR()},
+                    {"value", "Stick curve", settings.stickCurve(), "stick_curve", new String[]{"Linear", "Smooth", "Fast"}},
+                    {"value", "Gyro aim", settings.gyroMode(), "gyro_mode", new String[]{"Off", "ADS hold", "Always"}},
+                    {"slider", "Gyro sensitivity", settings.gyroSensPct() + "%", "gyro_sens", 20, 200, settings.gyroSensPct()},
                     {"toggle", "Haptics", null, "haptics", settings.haptics()},
+                    {"slider", "Haptics intensity", settings.hapticsIntensity() + "%", "haptics_intensity", 0, 100, settings.hapticsIntensity()},
+                    {"toggle", "Macros", null, "macros", settings.macros()},
+                    {"toggle", "Turbo", null, "turbo", settings.turbo()},
+                    {"toggle", "Auto-hide with controller", null, "auto_hide_controls", settings.autoHideControls()},
+                    {"action", "Button remapping", remapSummary(), "open-remap"},
             });
-            y = section(c, x, w, y, "AUDIO & NETWORK", new Object[][]{
+            y = section(c, x, w, y, "AUDIO & VOICE", new Object[][]{
                     {"toggle", "Game audio", settings.gameAudio() ? "Stereo" : null, "game_audio", settings.gameAudio()},
+                    {"slider", "Game volume", settings.gameVolumePct() + "%", "game_volume", 0, 150, settings.gameVolumePct()},
                     {"toggle", "Microphone", null, "mic", settings.mic()},
-                    {"info", "Network", "— · — loss", null},
+                    {"value", "Voice join", settings.voiceJoin(), "voice_join", new String[]{"Muted", "Open mic"}},
+                    {"toggle", "Push to talk", null, "push_to_talk", settings.pushToTalk()},
+                    {"toggle", "Echo cancellation", null, "aec", settings.aec()},
+                    {"toggle", "Noise suppression", null, "noise_suppression", settings.noiseSuppression()},
+                    {"slider", "A/V sync offset", settings.avSyncMs() + " ms", "av_sync_ms", -200, 200, settings.avSyncMs()},
             });
-            text(c, "Squirtle Link v1.0.0 (1) · settings apply to the next stream",
-                    x + dp(4), y + dp(8), 12, SUB, false, Paint.Align.LEFT);
-            return y + dp(36);
+            y = section(c, x, w, y, "GUEST & HOST", new Object[][]{
+                    {"value", "New guest permission", settings.guestPermission(), "guest_permission", new String[]{"Watch", "Control"}},
+                    {"toggle", "Host approves every guest", null, "host_approve", settings.hostApprove()},
+                    {"value", "Code expiry", settings.codeExpiry(), "code_expiry", new String[]{"5 min", "10 min", "30 min", "1 hour"}},
+                    {"toggle", "Guest queue", null, "queue", settings.queue()},
+                    {"value", "Turn timer", settings.turnTimer(), "turn_timer", new String[]{"Off", "5 min", "10 min", "15 min"}},
+                    {"toggle", "Lock system buttons", "guests", "system_buttons_lock", settings.systemButtonsLock()},
+                    {"value", "Clip ring", settings.clipRing(), "clip_ring", new String[]{"Off", "15 s", "30 s", "60 s"}},
+                    {"value", "Idle kick (watch)", settings.idleKick(), "idle_kick", new String[]{"Off", "5 min", "10 min", "30 min"}},
+            });
+            y = section(c, x, w, y, "APP", new Object[][]{
+                    {"toggle", "Stats overlay", null, "stats_overlay", settings.statsOverlay()},
+                    {"toggle", "Picture in picture", null, "pip", settings.pip()},
+                    {"toggle", "Recording", null, "recording", settings.recording()},
+                    {"toggle", "Clips", null, "clips", settings.clips()},
+                    {"value", "Theme", settings.theme(), "theme", new String[]{"Dark", "PS Blue", "Black"}},
+                    {"toggle", "Notifications", null, "notifications", settings.notifications()},
+                    {"toggle", "Keep screen on in stream", null, "keep_screen_on", settings.keepScreenOn()},
+                    {"action", "Best defaults preset", "Apply", "best-defaults"},
+                    {"action", "Reset all settings", "Reset", "reset-defaults"},
+            });
+            drawWrapped(c, "Squirtle Link v1.0.1 (2) · settings save instantly and apply to the next stream. "
+                    + "Opacity, size, layout, deadzones, haptics, theme and stats apply in this app now; "
+                    + "stream-engine values are saved into the session config for the core.",
+                    x + dp(4), y + dp(16), w - dp(8), 12, SUB);
+            return y + dp(64);
+        }
+
+        String remapSummary() {
+            int changed = 0;
+            for (String b : REMAP_BUTTONS)
+                if (!settings.remap(b).equals(b)) changed++;
+            return changed == 0 ? "Default" : changed + " remapped";
+        }
+
+        static final String[] REMAP_BUTTONS = {"Cross", "Circle", "Square", "Triangle",
+                "L1", "L2", "R1", "R2", "Share", "Options", "Touchpad", "PS"};
+        static final String[] REMAP_TARGETS = {"Cross", "Circle", "Square", "Triangle",
+                "L1", "L2", "R1", "R2", "L3", "R3", "Share", "Options", "Touchpad", "PS", "Mute"};
+
+        /** Real remap screen: tap a row to cycle its target; mapping is
+         *  persisted per-button (remap_<button>) and read by input code. */
+        float drawRemap(Canvas c) {
+            titleBlock(c, "Button remapping", "Tap a button to cycle what it sends.");
+            float x = dp(22), w = getWidth() - dp(44), y = dp(172);
+            Object[][] rows = new Object[REMAP_BUTTONS.length + 1][];
+            for (int i = 0; i < REMAP_BUTTONS.length; i++) {
+                String b = REMAP_BUTTONS[i];
+                rows[i] = new Object[]{"action", b, "→ " + settings.remap(b), "remap:" + b};
+            }
+            rows[REMAP_BUTTONS.length] =
+                    new Object[]{"action", "Reset remapping", "Default", "remap-reset"};
+            y = section(c, x, w, y, "TOUCH BUTTONS", rows);
+            RectF back = new RectF(x, y, x + w, y + dp(52));
+            rrect(c, back, 26, WHITE);
+            text(c, "Back to Settings", back.centerX(), back.centerY() + dp(5.5f),
+                    15.5f, BLACK, true, Paint.Align.CENTER);
+            hit(back, "tab:2");
+            return y + dp(52 + 24);
         }
 
         float section(Canvas c, float x, float w, float y, String name, Object[][] rows) {
@@ -532,26 +768,33 @@ public class MainActivity extends Activity {
             float rowH = dp(54);
             float total = 0;
             for (Object[] r : rows) total += r[0].equals("slider") ? dp(74) : rowH;
-            rrect(c, new RectF(x, y, x + w, y + total), 20, CARD);
+            rrect(c, new RectF(x, y, x + w, y + total), 20, cardColor());
             float ry = y;
             for (int i = 0; i < rows.length; i++) {
                 Object[] r = rows[i];
                 String type = (String) r[0], label = (String) r[1];
                 float h = type.equals("slider") ? dp(74) : rowH;
-                text(c, label, x + dp(20), ry + dp(34), 16.5f, WHITE, false, Paint.Align.LEFT);
-                if (type.equals("value") || type.equals("info")) {
-                    text(c, (String) r[2], x + w - dp(type.equals("value") ? 42 : 20),
+                // Shrink long labels so they never collide with the value.
+                p.setTextSize(dp(16.5f));
+                float labelSize = p.measureText(label) > w * 0.58f ? 14.5f : 16.5f;
+                text(c, label, x + dp(20), ry + dp(34), labelSize, WHITE, false, Paint.Align.LEFT);
+                if (type.equals("value") || type.equals("valueInt") || type.equals("info")
+                        || type.equals("action")) {
+                    boolean tappable = !type.equals("info");
+                    text(c, (String) r[2], x + w - dp(tappable ? 42 : 20),
                             ry + dp(34), 15, SUB, false, Paint.Align.RIGHT);
-                    if (type.equals("value")) {
+                    if (tappable) {
                         chevron(c, x + w - dp(24), ry + dp(28));
-                        hit(new RectF(x, ry, x + w, ry + h), (String) r[3]);
+                        String act = type.equals("action") ? (String) r[3]
+                                : "cycle:" + r[3];
+                        hit(new RectF(x, ry, x + w, ry + h), act);
                     }
                 } else if (type.equals("toggle")) {
                     if (r[2] != null)
-                        text(c, (String) r[2], x + w - dp(88), ry + dp(34), 15, SUB,
+                        text(c, (String) r[2], x + w - dp(88), ry + dp(34), 13.5f, SUB,
                                 false, Paint.Align.RIGHT);
                     drawToggle(c, x + w - dp(74), ry + dp(11), (Boolean) r[4]);
-                    hit(new RectF(x + w - dp(96), ry, x + w, ry + h), "toggle:" + r[3]);
+                    hit(new RectF(x, ry, x + w, ry + h), "toggle:" + r[3]);
                 } else if (type.equals("slider")) {
                     text(c, (String) r[2], x + w - dp(20), ry + dp(34), 15, SUB,
                             false, Paint.Align.RIGHT);
@@ -575,31 +818,143 @@ public class MainActivity extends Activity {
             return y + total + dp(22);
         }
 
+
+        // Long-press help for EVERY setting: key -> {title, 1-2 sentences}
+        static final java.util.Map<String, String[]> HELP = new HashMap<>();
+        static {
+            String[][] rows = {
+            {"resolution", "Resolution", "Stream picture size. 1080p is the stable max on PS5; 1440p is experimental. Default: 1080p."},
+            {"fps", "Frame rate", "Frames per second from the PS5. 60 is the capture ceiling — there is no 120 fps capture. Default: 60 fps."},
+            {"codec", "Codec", "Video compression. HEVC looks better at the same bitrate; H.264 is the fallback. No AV1 on PS5. Default: HEVC."},
+            {"bitrate", "Bitrate", "How much data the video uses. Higher is cleaner but needs more network. Default: 50 Mbps local."},
+            {"auto_bitrate", "Auto bitrate", "Adjusts guest bitrate to the connection, between your floor and cap. Default: on."},
+            {"bitrate_cap", "Auto cap (guest)", "Highest bitrate auto mode may use for guests. Default: 25 Mbps."},
+            {"bitrate_floor", "Auto floor (guest)", "Lowest bitrate auto mode may drop to before warning you. Default: 12 Mbps."},
+            {"hdr", "HDR", "High dynamic range picture when the game and screen support it. Metadata is generic, not per-game. Default: on."},
+            {"upscale_mode", "Upscale", "FSR sharpening-upscale when the stream is smaller than your screen. Default: FSR on."},
+            {"sharpen", "Sharpen (RCAS)", "Edge sharpening after upscaling. Too much looks crunchy. Default: 50%."},
+            {"debanding", "Debanding", "Smooths color banding in dark scenes. Cheap, leave it on. Default: on."},
+            {"framegen", "Frame generation", "Creates in-between frames for smoother motion, but adds about one frame of delay. Default: off for control."},
+            {"display_fit", "Display fit", "Fit keeps the whole picture with bars. Fill crops, Stretch distorts. Default: Fit."},
+            {"fec", "FEC", "Extra repair data so lost packets don't freeze the picture. More FEC = more overhead. Default: 30% for guests."},
+            {"jitter_ms", "Jitter buffer", "Waits a moment to smooth uneven packet arrival. Lower is less delay, higher is smoother. Default: 17 ms."},
+            {"pacing", "Packet pacing", "Spreads packets out instead of dumping a whole frame at once. Default: on."},
+            {"congestion", "Congestion control", "How the stream reacts to a busy network. Delay-based reacts before lag builds up. Default: Delay-based."},
+            {"input_rate", "Input rate", "How often your button/stick state is sent. Higher feels more responsive. Default: 120 Hz."},
+            {"redundant_input", "Redundant input", "Sends each input twice over the internet so one lost packet doesn't drop a press. Default: on."},
+            {"nack", "Retransmit (NACK)", "Re-asks for lost packets only if they can still arrive in time to matter. Default: on."},
+            {"vsync", "V-Sync", "Matches picture updates to your screen refresh to stop tearing. Default: on."},
+            {"frame_pacing", "Frame pacing", "Lowest latency shows frames ASAP; Smooth evens out timing. Default: Lowest latency."},
+            {"layout", "Touch layout", "Button arrangement: full DualSense, Compact (smaller), or Mirrored (sides swapped). Default: DualSense."},
+            {"opacity", "Button opacity", "How see-through the touch buttons are. Lower shows more game. Default: 55%."},
+            {"control_size", "Control size", "Scales every touch button up or down together. Default: 100%."},
+            {"deadzone_l", "Deadzone L stick", "How far the left stick must move before it counts. Stops drift. Default: 8%."},
+            {"deadzone_r", "Deadzone R stick", "How far the right stick must move before it counts. Stops drift. Default: 8%."},
+            {"stick_curve", "Stick curve", "How stick movement maps to aim: Linear is 1-to-1, Smooth is finer, Fast is quicker. Default: Linear."},
+            {"gyro_mode", "Gyro aim", "Tilt the phone to aim. ADS hold only works while aiming. Default: off."},
+            {"gyro_sens", "Gyro sensitivity", "How much tilt it takes to turn. Default: 100%."},
+            {"haptics", "Haptics", "Phone vibration for button presses and rumble. Default: on."},
+            {"haptics_intensity", "Haptics intensity", "How strong the vibration feels. Default: 70%."},
+            {"macros", "Macros", "Saved button sequences on one press. Guests can't use them unless the host allows. Default: off."},
+            {"turbo", "Turbo", "Holding a button repeats it rapidly. Default: off."},
+            {"auto_hide_controls", "Auto-hide with controller", "Hides touch buttons when a real controller is connected. Tap to bring them back. Default: on."},
+            {"open-remap", "Button remapping", "Change what each touch button sends. Tap a row there to cycle its target."},
+            {"game_audio", "Game audio", "Stream the PS5 game sound to this device. Default: on, stereo."},
+            {"game_volume", "Game volume", "Game sound level on this device. Default: 100%."},
+            {"mic", "Microphone", "Your mic for app voice chat. It cannot inject into PS5 games or parties. Default: on."},
+            {"voice_join", "Voice join", "Join voice muted or with mic open. Default: muted."},
+            {"push_to_talk", "Push to talk", "Mic only sends while you hold talk. Default: on."},
+            {"aec", "Echo cancellation", "Stops your speakers feeding back into your mic. Default: on."},
+            {"noise_suppression", "Noise suppression", "Cleans background noise out of your voice. Default: on."},
+            {"av_sync_ms", "A/V sync offset", "Shifts audio earlier or later if lips don't match sound. Default: 0 ms."},
+            {"guest_permission", "New guest permission", "What new guests get first: Watch or Control. Host can change it anytime. Default: Watch."},
+            {"host_approve", "Host approves every guest", "Every new guest must be approved on the PS5 before joining. Default: on."},
+            {"code_expiry", "Code expiry", "How long a join code stays valid. Shorter is safer. Default: 10 min."},
+            {"queue", "Guest queue", "Guests line up for control turns instead of fighting over it. Default: on."},
+            {"turn_timer", "Turn timer", "Limits each guest's control turn. Default: off."},
+            {"system_buttons_lock", "Lock system buttons", "Guests can't press PS/Home or other system buttons. Default: on."},
+            {"clip_ring", "Clip ring", "Rolling buffer so you can save the last seconds as a clip. Default: 30 s."},
+            {"idle_kick", "Idle kick (watch)", "Removes watchers who sit idle too long. Default: 10 min."},
+            {"stats_overlay", "Stats overlay", "Shows resolution, bitrate, FEC and network numbers over the stream. Default: off."},
+            {"pip", "Picture in picture", "Shrink the stream to a floating window when you leave the app. Default: on."},
+            {"recording", "Recording", "Record the stream on this device. Shows a REC dot in game. Default: off."},
+            {"clips", "Clips", "Allow saving short clips from the stream. Default: on."},
+            {"theme", "Theme", "App colors: Dark, PS Blue, or pure Black. Default: Dark."},
+            {"notifications", "Notifications", "Alerts for guest requests and stream events. Default: on."},
+            {"keep_screen_on", "Keep screen on in stream", "Stops the screen sleeping while you play. Default: on."},
+            {"best-defaults", "Best defaults preset", "Applies the recommended best-quality values everywhere at once."},
+            {"reset-defaults", "Reset all settings", "Puts every setting back to its default. Your host IP and join code stay saved."},
+            {"voice_chat", "Voice chat", "Talk with the host and guests in the app. Not PS5 party chat."}
+            };
+            for (String[] r : rows) HELP.put(r[0], new String[]{r[1], r[2]});
+        }
+
+        /** Small in-app popup card near the long-pressed setting.
+         *  Tap anywhere outside it to dismiss. */
+        void drawHelpPopup(Canvas c) {
+            if (helpTitle == null) return;
+            // Small bottom pill, PS-app style: translucent dark fill,
+            // white text, fully rounded, NO outline/border/shadow/dim.
+            float maxW = getWidth() - dp(36);
+            String body = helpTitle + " — " + helpText;
+            java.util.List<String> lines = wrapLines(body, maxW - dp(36), 13.5f);
+            float h = dp(26) + lines.size() * dp(19);
+            float w = maxW;
+            float x = (getWidth() - w) / 2;
+            float y = getHeight() - dp(78) - dp(14) - h; // above tab bar
+            RectF pill = new RectF(x, y, x + w, y + h);
+            rrect(c, pill, Math.min(dp(28), h / 2), 0xD9111418);
+            float ly = y + dp(26);
+            for (String line : lines) {
+                text(c, line, pill.centerX(), ly, 13.5f, WHITE, false, Paint.Align.CENTER);
+                ly += dp(19);
+            }
+            helpCardRect = pill;
+        }
+        RectF helpCardRect = null;
+
+        java.util.List<String> wrapLines(String s, float maxW, float sizeDp) {
+            p.setTextSize(dp(sizeDp));
+            java.util.List<String> out = new ArrayList<>();
+            StringBuilder line = new StringBuilder();
+            for (String word : s.split(" ")) {
+                if (p.measureText(line + " " + word) > maxW && line.length() > 0) {
+                    out.add(line.toString()); line = new StringBuilder(word);
+                } else {
+                    if (line.length() > 0) line.append(' ');
+                    line.append(word);
+                }
+            }
+            if (line.length() > 0) out.add(line.toString());
+            return out;
+        }
+
+        String helpKeyForAction(String a) {
+            if (a.startsWith("toggle:")) return a.substring(7);
+            if (a.startsWith("cycle:")) return a.substring(6);
+            if (a.startsWith("slider:")) return a.split(":")[1];
+            if (HELP.containsKey(a)) return a;
+            return null;
+        }
+
         // ---------- Tab bar / keypad ----------
         void drawTabBar(Canvas c) {
             float h = dp(78), y = getHeight() - h;
-            p.setStyle(Paint.Style.FILL); p.setColor(0xFF0A0D11);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(settings.theme().equals("PS Blue") ? 0xFF081E3D : 0xFF0A0D11);
             c.drawRect(0, y, getWidth(), getHeight(), p);
             p.setColor(LINE); c.drawRect(0, y, getWidth(), y + dp(1), p);
             String[] labels = {"Connect", "Join", "Settings"};
+            Bitmap[] icons = {tabPlay, tabSearch, iconGear};
             float tw = getWidth() / 3f;
             for (int i = 0; i < 3; i++) {
                 float cx = tw * i + tw / 2;
-                if (screen == i)
-                    rrect(c, new RectF(cx - dp(52), y + dp(8), cx + dp(52), y + dp(62)), 18, CARD2);
-                int col = screen == i ? WHITE : SUB;
-                if (i == 0) drawGamepad(c, cx, y + dp(28), col);
-                else if (i == 1) drawMagnifier(c, cx, y + dp(28), col);
-                else {
-                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(col);
-                    c.drawCircle(cx, y + dp(28), dp(6), p);
-                    for (int k = 0; k < 8; k++) {
-                        double a = k * Math.PI / 4;
-                        c.drawLine(cx + (float) Math.cos(a) * dp(8), y + dp(28) + (float) Math.sin(a) * dp(8),
-                                cx + (float) Math.cos(a) * dp(11), y + dp(28) + (float) Math.sin(a) * dp(11), p);
-                    }
-                }
-                text(c, labels[i], cx, y + dp(56), 12, col, screen == i, Paint.Align.CENTER);
+                boolean selected = screen == i || (screen == 4 && i == 2);
+                if (selected)
+                    rrect(c, new RectF(cx - dp(52), y + dp(8), cx + dp(52), y + dp(62)), 18, card2Color());
+                int col = selected ? WHITE : SUB;
+                drawIcon(c, icons[i], cx, y + dp(27), i == 0 ? 34 : 27, col);
+                text(c, labels[i], cx, y + dp(57), 12, col, selected, Paint.Align.CENTER);
                 hit(new RectF(tw * i, y, tw * (i + 1), getHeight()), "tab:" + i);
             }
         }
@@ -616,7 +971,7 @@ public class MainActivity extends Activity {
                     if (k.isEmpty()) continue;
                     RectF b = new RectF(kw * col + dp(10), y + dp(12) + r * kh,
                             kw * (col + 1) - dp(10), y + dp(12) + r * kh + kh - dp(10));
-                    rrect(c, b, 14, CARD2);
+                    rrect(c, b, 14, card2Color());
                     text(c, k, b.centerX(), b.centerY() + dp(9), 26, WHITE, false, Paint.Align.CENTER);
                     hit(b, "key:" + k);
                 }
@@ -639,73 +994,202 @@ public class MainActivity extends Activity {
             }
         }
 
+        /** Landscape stage: always 844:390 aspect, centered. On a phone in
+         *  landscape it fills the screen; in a portrait Chromebook window
+         *  it letterboxes instead of squishing/overlapping (v1.0.0 bug).
+         *  Control sizes derive from stageScale, positions from stage
+         *  fractions — no overlap/clipping at any window size. */
+        float stageScale() {
+            return Math.min(getWidth() / 844f, getHeight() / 390f);
+        }
+        RectF stage() {
+            float sc = stageScale();
+            float sw = 844f * sc, sh = 390f * sc;
+            float left = (getWidth() - sw) / 2f, top = (getHeight() - sh) / 2f;
+            return new RectF(left, top, left + sw, top + sh);
+        }
+
         List<Ctrl> controls() {
-            float w = getWidth(), h = getHeight();
+            RectF st = stage();
+            float w = st.width(), h = st.height();
+            boolean mirror = settings.layout().equals("Mirrored");
             List<Ctrl> l = new ArrayList<>();
-            float trigW = w * 0.056f, trigH = h * 0.052f, trigY = h * 0.095f;
-            l.add(new Ctrl("L2", w * 0.078f, trigY, trigW, trigH));
-            l.add(new Ctrl("L1", w * 0.201f, trigY, trigW, trigH));
-            l.add(new Ctrl("R1", w * 0.799f, trigY, trigW, trigH));
-            l.add(new Ctrl("R2", w * 0.922f, trigY, trigW, trigH));
-            l.add(new Ctrl("Share", w * 0.365f, h * 0.105f, dp(15), dp(24)));
-            l.add(new Ctrl("Options", w * 0.635f, h * 0.105f, dp(15), dp(24)));
-            l.add(new Ctrl("Touchpad", w * 0.5f, h * 0.105f, w * 0.087f, h * 0.062f));
-            float dCx = w * 0.105f, dCy = h * 0.66f, dOff = dp(50);
-            l.add(new Ctrl("DUp", dCx, dCy - dOff, dp(27), dp(32)));
-            l.add(new Ctrl("DDown", dCx, dCy + dOff, dp(27), dp(32)));
-            l.add(new Ctrl("DLeft", dCx - dOff, dCy, dp(32), dp(27)));
-            l.add(new Ctrl("DRight", dCx + dOff, dCy, dp(32), dp(27)));
-            l.add(new Ctrl("LStick", w * 0.238f, h * 0.76f, dp(54), dp(54)));
-            l.add(new Ctrl("RStick", w * 0.688f, h * 0.76f, dp(54), dp(54)));
-            float fCx = w * 0.888f, fCy = h * 0.60f, fOff = dp(54);
-            l.add(new Ctrl("Triangle", fCx, fCy - fOff, dp(39), dp(39)));
-            l.add(new Ctrl("Square", fCx - fOff, fCy, dp(39), dp(39)));
-            l.add(new Ctrl("Circle", fCx + fOff, fCy, dp(39), dp(39)));
-            l.add(new Ctrl("Cross", fCx, fCy + fOff, dp(39), dp(39)));
-            l.add(new Ctrl("PS", w * 0.5f, h * 0.865f, dp(26), dp(22)));
-            l.add(new Ctrl("Mute", w * 0.5f, h * 0.945f, dp(34), dp(14)));
+            // helper via arrays: name, fx, fy, halfW(dp), halfH(dp)
+            Object[][] defs = {
+                    {"L2", 0.065f, 0.082f, 26f, 14f},
+                    {"L1", 0.140f, 0.082f, 26f, 14f},
+                    {"R1", 0.860f, 0.082f, 26f, 14f},
+                    {"R2", 0.935f, 0.082f, 26f, 14f},
+                    {"Share", 0.368f, 0.10f, 10f, 16f},
+                    {"Options", 0.632f, 0.10f, 10f, 16f},
+                    {"Touchpad", 0.5f, 0.10f, 50f, 18f},
+                    {"LStick", 0.215f, 0.76f, 31f, 31f},
+                    {"RStick", 0.688f, 0.76f, 31f, 31f},
+                    {"PS", 0.5f, 0.855f, 15f, 12f},
+                    {"Mute", 0.5f, 0.945f, 21f, 8.5f},
+            };
+            for (Object[] d : defs) {
+                float fx = (Float) d[1];
+                if (mirror) fx = 1f - fx;
+                l.add(new Ctrl((String) d[0], st.left + w * fx,
+                        st.top + h * (Float) d[2], dp((Float) d[3]), dp((Float) d[4])));
+            }
+            float dCx = st.left + w * (mirror ? 0.90f : 0.10f), dCy = st.top + h * 0.60f;
+            float dOff = dp(26);
+            l.add(new Ctrl("DUp", dCx, dCy - dOff, dp(20), dp(24)));
+            l.add(new Ctrl("DDown", dCx, dCy + dOff, dp(20), dp(24)));
+            l.add(new Ctrl("DLeft", dCx - dOff, dCy, dp(24), dp(20)));
+            l.add(new Ctrl("DRight", dCx + dOff, dCy, dp(24), dp(20)));
+            float fCx = st.left + w * (mirror ? 0.125f : 0.875f), fCy = st.top + h * 0.56f;
+            float fOffX = dp(36), fOffY = dp(40);
+            l.add(new Ctrl("Triangle", fCx, fCy - fOffY, dp(22), dp(22)));
+            l.add(new Ctrl("Square", fCx - fOffX, fCy, dp(22), dp(22)));
+            l.add(new Ctrl("Circle", fCx + fOffX, fCy, dp(22), dp(22)));
+            l.add(new Ctrl("Cross", fCx, fCy + fOffY, dp(22), dp(22)));
             return l;
         }
 
-        int ctrlFill(boolean isPressed) {
-            int a = Math.round(255 * settings.opacityPct() / 100f);
-            return isPressed ? Color.argb(Math.min(255, a + 90), 46, 140, 255)
-                             : Color.argb(a, 8, 10, 14);
+        // PS4 Remote Play overlay style (user reference 2026-12-29):
+        // translucent soft glossy light fill, soft white edge glow,
+        // white glyphs, see-through. Opacity setting scales the fill.
+        float glossAlpha(boolean pr) {
+            float base = settings.opacityPct() / 100f; // 0.55 default
+            return Math.min(1f, base * (pr ? 1.5f : 1f));
+        }
+        void glossFillPaint(RectF bounds, boolean pr, float extraWhite) {
+            // Plain flat translucent fill. No gradient, no reflection.
+            float a = glossAlpha(pr);
+            int alpha = Math.round(255 * Math.min(1f, a * 0.24f + extraWhite));
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(null);
+            p.setColor(Color.argb(alpha, 205, 225, 250));
+        }
+        void glossEdge(Canvas c, Path path, boolean pr) {
+            // Soft feathered white edge like the reference: layered
+            // translucent strokes, no hard outline, no reflection.
+            p.setShader(null); p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(6f));
+            p.setColor(Color.argb(pr ? 45 : 28, 255, 255, 255));
+            c.drawPath(path, p);
+            p.setStrokeWidth(dp(3.5f));
+            p.setColor(Color.argb(pr ? 80 : 55, 255, 255, 255));
+            c.drawPath(path, p);
+            p.setStrokeWidth(dp(1.6f));
+            p.setColor(Color.argb(pr ? 220 : 175, 255, 255, 255));
+            c.drawPath(path, p);
+        }
+        void glossRoundRect(Canvas c, RectF r, float rad, boolean pr) {
+            Path path = new Path();
+            path.addRoundRect(r, rad, rad, Path.Direction.CW);
+            glossFillPaint(r, pr, 0f);
+            c.drawPath(path, p);
+            p.setShader(null);
+            glossEdge(c, path, pr);
+        }
+        void glossCircle(Canvas c, float cx, float cy, float rad, boolean pr, float extraWhite) {
+            RectF bounds = new RectF(cx - rad, cy - rad, cx + rad, cy + rad);
+            Path path = new Path();
+            path.addCircle(cx, cy, rad, Path.Direction.CW);
+            glossFillPaint(bounds, pr, extraWhite);
+            c.drawPath(path, p);
+            p.setShader(null);
+            glossEdge(c, path, pr);
+        }
+        void glossPath(Canvas c, Path path, RectF bounds, boolean pr) {
+            glossFillPaint(bounds, pr, 0f);
+            c.drawPath(path, p);
+            p.setShader(null);
+            glossEdge(c, path, pr);
         }
         int ctrlStroke() {
-            int a = Math.round(255 * Math.min(1f, settings.opacityPct() / 100f + 0.38f));
-            return Color.argb(a, 255, 255, 255);
+            return Color.argb(215, 255, 255, 255);
         }
 
         void drawGameplay(Canvas c) {
-            float w = getWidth(), h = getHeight();
+            RectF st = stage();
+            // Letterbox outside the stage (portrait windows stay clean).
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFF000000);
+            c.drawRect(0, 0, getWidth(), getHeight(), p);
+            // Display fit applies to the picture area: Fit = stage,
+            // Fill/Stretch = full window behind the same controls.
+            RectF pic = settings.displayFit().equals("Fit")
+                    ? st : new RectF(0, 0, getWidth(), getHeight());
             // Placeholder backdrop: dark gradient art, NOT a live stream.
-            p.setStyle(Paint.Style.FILL);
-            p.setShader(new LinearGradient(0, 0, w, h,
+            p.setShader(new LinearGradient(pic.left, pic.top, pic.right, pic.bottom,
                     new int[]{0xFF0A1E33, 0xFF0C3B3E, 0xFF0A2E22}, null, Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, w, h, p);
+            c.drawRect(pic, p);
             p.setShader(null);
             for (int i = 0; i < 3; i++) {
                 Path rp = new Path();
-                float base = h * (0.45f + i * 0.18f);
-                rp.moveTo(0, h);
-                for (int s = 0; s <= 8; s++)
-                    rp.lineTo(w * s / 8f, base + (float) Math.sin(s * 1.4 + i * 2.0) * dp(22));
-                rp.lineTo(w, h); rp.close();
+                float base = pic.top + pic.height() * (0.45f + i * 0.18f);
+                rp.moveTo(pic.left, pic.bottom);
+                for (int k = 0; k <= 8; k++)
+                    rp.lineTo(pic.left + pic.width() * k / 8f,
+                            base + (float) Math.sin(k * 1.4 + i * 2.0) * dp(18));
+                rp.lineTo(pic.right, pic.bottom); rp.close();
                 p.setColor(new int[]{0x55000000, 0x77000000, 0x99000000}[i]);
                 c.drawPath(rp, p);
             }
-            // green status dot, top-left above L2
-            p.setColor(GREEN);
-            c.drawCircle(w * 0.018f, h * 0.032f, dp(4), p);
-            // honest preview label, small, under touchpad
+            // green status dot, top-left of stage
+            p.setColor(Color.argb(110, 34, 211, 95)); // translucent green
+            c.drawCircle(st.left + dp(14), st.top + dp(14), dp(4), p);
+            if (settings.recording()) {
+                p.setColor(0xFFFF3B30);
+                c.drawCircle(st.right - dp(52), st.top + dp(14), dp(5), p);
+                text(c, "REC", st.right - dp(42), st.top + dp(18.5f), 12, WHITE,
+                        true, Paint.Align.LEFT);
+            }
+            // Stats overlay setting applies visibly here. Network values
+            // stay honest dashes until a real session reports them.
+            if (settings.statsOverlay()) {
+                String[] lines = {
+                        settings.resolution() + " · " + settings.fps() + " fps · " + settings.codec(),
+                        settings.bitrateMbps() + " Mbps · FEC " + settings.fecPct()
+                                + "% · jitter " + settings.jitterMs() + " ms",
+                        "RTT — · loss — · " + settings.displayFit()
+                                + (settings.hdr() ? " · HDR" : " · SDR")};
+                float bw = dp(252), bh = dp(64);
+                RectF box = new RectF(st.left + dp(24), st.top + dp(52),
+                        st.left + dp(24) + bw, st.top + dp(52) + bh);
+                rrect(c, box, 12, 0xB3000000);
+                for (int i = 0; i < lines.length; i++)
+                    text(c, lines[i], box.left + dp(12), box.top + dp(20 + i * 18),
+                            12.5f, WHITE, false, Paint.Align.LEFT);
+            }
+            // honest preview label, small, center-low (clear of sticks)
             String label = "Not connected — preview · tap PS to exit";
             p.setTextSize(dp(11));
             float lw = p.measureText(label) + dp(28);
-            RectF lp = new RectF(w / 2 - lw / 2, h * 0.755f, w / 2 + lw / 2, h * 0.755f + dp(26));
-            rrect(c, lp, 13, 0x99000000);
-            text(c, label, w / 2, lp.centerY() + dp(4.5f), 11, WHITE, false, Paint.Align.CENTER);
+            float cx = st.centerX(), ly = st.top + st.height() * 0.70f;
+            RectF lp = new RectF(cx - lw / 2, ly, cx + lw / 2, ly + dp(24));
+            rrect(c, lp, 12, 0x99000000);
+            text(c, label, cx, lp.centerY() + dp(4.5f), 11, WHITE, false, Paint.Align.CENTER);
 
+            // QA forced deflection (test hook) + whitening ease.
+            float travel = dp(17);
+            if (!Float.isNaN(forceLStickX)) {
+                float ratio = (float) Math.hypot(forceLStickX, forceLStickY);
+                float cl = Math.min(1f, ratio);
+                float ang = ratio > 0 ? cl / ratio : 0;
+                lStickX = forceLStickX * ang * travel;
+                lStickY = forceLStickY * ang * travel;
+                lStickOverTarget = Math.max(0f, Math.min(1f, (ratio - 1f) / 0.35f));
+                pressed.add("LStick");
+            }
+            if (!Float.isNaN(forceRStickX)) {
+                float ratio = (float) Math.hypot(forceRStickX, forceRStickY);
+                float cl = Math.min(1f, ratio);
+                float ang = ratio > 0 ? cl / ratio : 0;
+                rStickX = forceRStickX * ang * travel;
+                rStickY = forceRStickY * ang * travel;
+                rStickOverTarget = Math.max(0f, Math.min(1f, (ratio - 1f) / 0.35f));
+                pressed.add("RStick");
+            }
+            lStickOver += (lStickOverTarget - lStickOver) * 0.35f;
+            rStickOver += (rStickOverTarget - rStickOver) * 0.35f;
+            if (Math.abs(lStickOverTarget - lStickOver) > 0.01f
+                    || Math.abs(rStickOverTarget - rStickOver) > 0.01f)
+                postInvalidateDelayed(16);
             for (Ctrl ct : controls()) drawCtrl(c, ct);
         }
 
@@ -714,96 +1198,74 @@ public class MainActivity extends Activity {
             RectF r = new RectF(ct.cx - ct.hw, ct.cy - ct.hh, ct.cx + ct.hw, ct.cy + ct.hh);
             switch (ct.name) {
                 case "L2": case "L1": case "R1": case "R2": {
-                    rrect(c, r, ct.hh, ctrlFill(pr));
-                    strokeRound(c, r, ct.hh);
-                    text(c, ct.name, ct.cx, ct.cy + dp(7), 19, WHITE, true, Paint.Align.CENTER);
+                    glossRoundRect(c, r, ct.hh, pr);
+                    text(c, ct.name, ct.cx, ct.cy + dp(6), 16, WHITE, true, Paint.Align.CENTER);
                     break;
                 }
                 case "Share": case "Options": {
-                    rrect(c, r, ct.hw, ctrlFill(pr));
-                    strokeRound(c, r, ct.hw);
-                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(WHITE);
+                    glossRoundRect(c, r, ct.hw, pr);
+                    // Approved mock proportions: bold arrow up out of a
+                    // tray, both centered with clear margins in the pill.
+                    p.setShader(null); p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeCap(Paint.Cap.ROUND);
+                    p.setStrokeWidth(dp(2.2f)); p.setColor(WHITE);
                     if (ct.name.equals("Share")) {
                         Path a = new Path();
-                        a.moveTo(ct.cx, ct.cy - dp(11)); a.lineTo(ct.cx - dp(6), ct.cy - dp(4));
-                        a.moveTo(ct.cx, ct.cy - dp(11)); a.lineTo(ct.cx + dp(6), ct.cy - dp(4));
-                        a.moveTo(ct.cx, ct.cy - dp(11)); a.lineTo(ct.cx, ct.cy + dp(5));
-                        a.moveTo(ct.cx - dp(8), ct.cy + dp(1)); a.lineTo(ct.cx - dp(8), ct.cy + dp(11));
-                        a.lineTo(ct.cx + dp(8), ct.cy + dp(11)); a.lineTo(ct.cx + dp(8), ct.cy + dp(1));
+                        a.moveTo(ct.cx - dp(4.5f), ct.cy - dp(4));
+                        a.lineTo(ct.cx, ct.cy - dp(8.5f));
+                        a.lineTo(ct.cx + dp(4.5f), ct.cy - dp(4));
+                        a.moveTo(ct.cx, ct.cy - dp(8.5f));
+                        a.lineTo(ct.cx, ct.cy + dp(3.5f));
+                        a.moveTo(ct.cx - dp(5.5f), ct.cy + dp(1));
+                        a.lineTo(ct.cx - dp(5.5f), ct.cy + dp(8));
+                        a.lineTo(ct.cx + dp(5.5f), ct.cy + dp(8));
+                        a.lineTo(ct.cx + dp(5.5f), ct.cy + dp(1));
                         c.drawPath(a, p);
                     } else {
                         for (int i = -1; i <= 1; i++)
-                            c.drawLine(ct.cx - dp(7), ct.cy + i * dp(6),
-                                    ct.cx + dp(7), ct.cy + i * dp(6), p);
+                            c.drawLine(ct.cx - dp(5), ct.cy + i * dp(5),
+                                    ct.cx + dp(5), ct.cy + i * dp(5), p);
                     }
-                    text(c, ct.name, ct.cx, ct.cy + ct.hh + dp(17), 12.5f, WHITE, false,
+                    p.setStrokeCap(Paint.Cap.BUTT);
+                    text(c, ct.name, ct.cx, ct.cy + ct.hh + dp(14), 11.5f, WHITE, false,
                             Paint.Align.CENTER);
                     break;
                 }
                 case "Touchpad": {
                     Path tp = touchpadPath(ct);
-                    p.setStyle(Paint.Style.FILL); p.setColor(ctrlFill(pr));
-                    c.drawPath(tp, p);
-                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.8f));
-                    p.setColor(ctrlStroke());
-                    c.drawPath(tp, p);
-                    text(c, "TOUCH PAD", ct.cx, ct.cy + dp(5.5f), 15, WHITE, false,
-                            Paint.Align.CENTER);
+                    glossPath(c, tp, r, pr); // shape only, no label
                     break;
                 }
                 case "DUp": case "DDown": case "DLeft": case "DRight": {
-                    Path petal = petalPath(ct);
-                    p.setStyle(Paint.Style.FILL); p.setColor(ctrlFill(pr));
-                    c.drawPath(petal, p);
-                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.8f));
-                    p.setColor(ctrlStroke());
-                    c.drawPath(petal, p);
-                    // direction triangle glyph
-                    float s = dp(9);
-                    Path g = new Path();
-                    if (ct.name.equals("DUp")) {
-                        g.moveTo(ct.cx, ct.cy - s); g.lineTo(ct.cx - s, ct.cy + s * 0.7f);
-                        g.lineTo(ct.cx + s, ct.cy + s * 0.7f);
-                    } else if (ct.name.equals("DDown")) {
-                        g.moveTo(ct.cx, ct.cy + s); g.lineTo(ct.cx - s, ct.cy - s * 0.7f);
-                        g.lineTo(ct.cx + s, ct.cy - s * 0.7f);
-                    } else if (ct.name.equals("DLeft")) {
-                        g.moveTo(ct.cx - s, ct.cy); g.lineTo(ct.cx + s * 0.7f, ct.cy - s);
-                        g.lineTo(ct.cx + s * 0.7f, ct.cy + s);
-                    } else {
-                        g.moveTo(ct.cx + s, ct.cy); g.lineTo(ct.cx - s * 0.7f, ct.cy - s);
-                        g.lineTo(ct.cx - s * 0.7f, ct.cy + s);
-                    }
-                    g.close();
-                    p.setStyle(Paint.Style.FILL); p.setColor(WHITE);
-                    c.drawPath(g, p);
+                    // Plain petal segments, no arrows/glyphs inside.
+                    glossPath(c, petalPath(ct), r, pr);
                     break;
                 }
                 case "LStick": case "RStick": {
                     boolean left = ct.name.equals("LStick");
                     float ox = left ? lStickX : rStickX, oy = left ? lStickY : rStickY;
-                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.8f));
-                    p.setColor(ctrlStroke());
-                    c.drawCircle(ct.cx, ct.cy, ct.hw, p);
-                    p.setStyle(Paint.Style.FILL); p.setColor(ctrlFill(pr));
-                    c.drawCircle(ct.cx + ox, ct.cy + oy, dp(35), p);
-                    p.setStyle(Paint.Style.STROKE); p.setColor(ctrlStroke());
-                    c.drawCircle(ct.cx + ox, ct.cy + oy, dp(35), p);
-                    p.setStrokeWidth(dp(1.2f));
-                    p.setColor(Color.argb(120, 255, 255, 255));
-                    c.drawCircle(ct.cx + ox, ct.cy + oy, dp(29), p);
-                    text(c, left ? "L3" : "R3", ct.cx, ct.cy + ct.hh + dp(18), 13, WHITE,
+                    float over = left ? lStickOver : rStickOver;
+                    // outer ring: glossy edge only, see-through center
+                    Path ring = new Path();
+                    ring.addCircle(ct.cx, ct.cy, ct.hw, Path.Direction.CW);
+                    glossEdge(c, ring, pr);
+                    // thumb: glossy disc; pulled past the limit it gets
+                    // slightly whiter (eased, subtle, never glowing)
+                    glossCircle(c, ct.cx + ox, ct.cy + oy, ct.hw * 0.66f, pr,
+                            over * 0.22f);
+                    p.setShader(null); p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(dp(1.1f));
+                    p.setColor(Color.argb(120 + Math.round(70 * over), 255, 255, 255));
+                    c.drawCircle(ct.cx + ox, ct.cy + oy, ct.hw * 0.55f, p);
+                    text(c, left ? "L3" : "R3", ct.cx, ct.cy + ct.hh + dp(15), 12, WHITE,
                             false, Paint.Align.CENTER);
                     break;
                 }
                 case "Triangle": case "Square": case "Circle": case "Cross": {
-                    p.setStyle(Paint.Style.FILL); p.setColor(ctrlFill(pr));
-                    c.drawCircle(ct.cx, ct.cy, ct.hw, p);
-                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.8f));
-                    p.setColor(ctrlStroke());
-                    c.drawCircle(ct.cx, ct.cy, ct.hw, p);
-                    p.setStrokeWidth(dp(3.2f)); p.setColor(WHITE);
-                    float s = dp(15);
+                    glossCircle(c, ct.cx, ct.cy, ct.hw, pr, 0f);
+                    p.setShader(null); p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(dp(2.4f)); p.setColor(WHITE);
+                    float s = dp(9.5f);
                     if (ct.name.equals("Triangle")) {
                         Path t = new Path();
                         t.moveTo(ct.cx, ct.cy - s);
@@ -825,64 +1287,70 @@ public class MainActivity extends Activity {
                 }
                 case "PS": {
                     if (psLogo != null) {
-                        float hh = dp(38), ww = hh * psLogo.getWidth() / psLogo.getHeight();
-                        p.setAlpha(pr ? 160 : 255);
-                        c.drawBitmap(psLogo, null,
-                                new RectF(ct.cx - ww / 2, ct.cy - hh / 2,
-                                        ct.cx + ww / 2, ct.cy + hh / 2), p);
-                        p.setAlpha(255);
+                        float hh = dp(22), ww = hh * psLogo.getWidth() / psLogo.getHeight();
+                        drawLogo(c, ct.cx - ww / 2, ct.cy - hh / 2, 22, pr ? 160 : 255);
                     }
                     break;
                 }
                 case "Mute": {
-                    rrect(c, r, ct.hh, ctrlFill(pr));
-                    strokeRound(c, r, ct.hh);
-                    text(c, "Mute", ct.cx, ct.cy + dp(5), 13.5f, WHITE, false, Paint.Align.CENTER);
+                    glossRoundRect(c, r, ct.hh, pr);
+                    text(c, "Mute", ct.cx, ct.cy + dp(4), 10.5f, WHITE, false, Paint.Align.CENTER);
                     break;
                 }
             }
         }
 
-        void strokeRound(Canvas c, RectF r, float rad) {
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1.8f)); p.setColor(ctrlStroke());
-            c.drawRoundRect(r, rad, rad, p);
-        }
-
         Path touchpadPath(Ctrl ct) {
-            // DualSense pad: wide flat top, sides curve in, rounded bottom.
+            // DualSense pad (approved mock 03): wide, shallow, top edge
+            // nearly straight with rounded corners, sides curve smoothly
+            // inward, bottom edge a shallow convex curve. Not a trapezoid.
             Path tp = new Path();
-            float l = ct.cx - ct.hw, r = ct.cx + ct.hw, t = ct.cy - ct.hh, b = ct.cy + ct.hh;
-            tp.moveTo(l + dp(14), t);
-            tp.lineTo(r - dp(14), t);
-            tp.quadTo(r, t, r - dp(6), t + ct.hh * 0.9f);
-            tp.quadTo(r - dp(12), b, ct.cx, b);
-            tp.quadTo(l + dp(12), b, l + dp(6), t + ct.hh * 0.9f);
-            tp.quadTo(l, t, l + dp(14), t);
+            float l = ct.cx - ct.hw, r = ct.cx + ct.hw;
+            float t = ct.cy - ct.hh, b = ct.cy + ct.hh;
+            float cr = ct.hh * 0.55f; // corner radius
+            tp.moveTo(l + cr, t);
+            tp.lineTo(r - cr, t);
+            tp.cubicTo(r - cr * 0.3f, t, r, t + cr * 0.5f, r - ct.hw * 0.045f, t + ct.hh * 0.85f);
+            tp.cubicTo(r - ct.hw * 0.10f, b - ct.hh * 0.28f,
+                    ct.cx + ct.hw * 0.45f, b, ct.cx, b);
+            tp.cubicTo(ct.cx - ct.hw * 0.45f, b,
+                    l + ct.hw * 0.10f, b - ct.hh * 0.28f, l + ct.hw * 0.045f, t + ct.hh * 0.85f);
+            tp.cubicTo(l, t + cr * 0.5f, l + cr * 0.3f, t, l + cr, t);
             tp.close();
             return tp;
         }
 
         Path petalPath(Ctrl ct) {
-            // D-pad petal only: angled outer face, tapers toward center. No hub.
+            // PS4 Remote Play wedge/petal: wide rounded outer edge,
+            // straight-ish sides tapering toward a small center gap.
+            // Built pointing up in unit space, rotated by direction.
             Path petal = new Path();
-            float hw = ct.hw, hh = ct.hh;
-            // built pointing up, rotated by direction
-            float[][] pts = {{-0.62f, -1f}, {0.62f, -1f}, {1f, -0.35f},
-                    {0.55f, 0.55f}, {0f, 1f}, {-0.55f, 0.55f}, {-1f, -0.35f}};
-            for (int i = 0; i < pts.length; i++) {
-                float px = pts[i][0], py = pts[i][1];
-                float rx, ry;
-                switch (ct.name) {
-                    case "DDown": rx = -px; ry = -py; break;
-                    case "DLeft": rx = py; ry = -px; break;
-                    case "DRight": rx = -py; ry = px; break;
-                    default: rx = px; ry = py;
-                }
-                float x = ct.cx + rx * hw, y = ct.cy + ry * hh;
-                if (i == 0) petal.moveTo(x, y); else petal.lineTo(x, y);
-            }
+            float[] a = rot(new float[]{-0.95f, -0.50f}, ct);
+            float[] b = rot(new float[]{-0.55f, -1.0f}, ct);
+            float[] c1 = rot(new float[]{0f, -1.0f}, ct);
+            float[] d = rot(new float[]{0.55f, -1.0f}, ct);
+            float[] e = rot(new float[]{0.95f, -0.50f}, ct);
+            float[] f = rot(new float[]{0.20f, 0.78f}, ct);
+            float[] g = rot(new float[]{0f, 0.88f}, ct);
+            float[] h = rot(new float[]{-0.20f, 0.78f}, ct);
+            petal.moveTo(a[0], a[1]);
+            petal.cubicTo(b[0], b[1], c1[0], c1[1], c1[0], c1[1]);
+            petal.cubicTo(d[0], d[1], e[0], e[1], e[0], e[1]);
+            petal.lineTo(f[0], f[1]);
+            petal.quadTo(g[0], g[1], h[0], h[1]);
             petal.close();
             return petal;
+        }
+
+        float[] rot(float[] pt, Ctrl ct) {
+            float px = pt[0], py = pt[1], rx, ry;
+            switch (ct.name) {
+                case "DDown": rx = -px; ry = -py; break;
+                case "DLeft": rx = py; ry = -px; break;
+                case "DRight": rx = -py; ry = px; break;
+                default: rx = px; ry = py;
+            }
+            return new float[]{ct.cx + rx * ct.hw, ct.cy + ry * ct.hh};
         }
 
         // ---------- Touch ----------
@@ -891,7 +1359,40 @@ public class MainActivity extends Activity {
             int act = e.getActionMasked();
             float x = e.getX(), y = e.getY();
             if (act == MotionEvent.ACTION_DOWN) {
-                downY = y; downScroll = scrollY; draggingSlider = false;
+                downY = y; downX = x; downScroll = scrollY; draggingSlider = false;
+                longPressFired = false;
+                if (helpTitle != null) {
+                    // Tap outside the popup dismisses it (and eats the tap).
+                    if (helpCardRect == null || !helpCardRect.contains(x, y)) {
+                        helpTitle = null; helpText = null; invalidate();
+                        return true;
+                    }
+                    return true;
+                }
+                // Arm long-press: hold ~450ms without moving/scrolling.
+                final float fx = x, fy = y;
+                longPressRunnable = () -> {
+                    if (Math.abs(scrollY - downScroll) > dp(4)) return;
+                    for (int i = hits.size() - 1; i >= 0; i--) {
+                        RectF r = (RectF) hits.get(i)[0];
+                        String a = (String) hits.get(i)[1];
+                        boolean inScroll = fy >= dp(64)
+                                && fy < getHeight() - dp(keypadOpen ? 300 : 78);
+                        float hy = inScroll ? fy + scrollY : fy;
+                        if (r.contains(fx, hy)) {
+                            String key = helpKeyForAction(a);
+                            String[] h = key == null ? null : HELP.get(key);
+                            if (h != null) {
+                                longPressFired = true;
+                                draggingSlider = false;
+                                haptic();
+                                showHelp(h[0], h[1]);
+                            }
+                            return;
+                        }
+                    }
+                };
+                longPressHandler.postDelayed(longPressRunnable, 450);
                 // slider grab (hits are in scrolled coords above tab bar)
                 for (int i = hits.size() - 1; i >= 0; i--) {
                     RectF r = (RectF) hits.get(i)[0];
@@ -911,6 +1412,8 @@ public class MainActivity extends Activity {
                 return true;
             }
             if (act == MotionEvent.ACTION_MOVE) {
+                if (Math.abs(y - downY) > dp(12) || Math.abs(x - downX) > dp(12))
+                    longPressHandler.removeCallbacks(longPressRunnable);
                 if (draggingSlider) { applySlider(x); return true; }
                 if (!keypadOpen) {
                     scrollY = clamp(downScroll - (y - downY), 0, maxScroll);
@@ -918,7 +1421,10 @@ public class MainActivity extends Activity {
                 }
                 return true;
             }
-            if (act == MotionEvent.ACTION_UP) {
+            if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                longPressHandler.removeCallbacks(longPressRunnable);
+                if (longPressFired) { longPressFired = false; return true; }
+                if (act == MotionEvent.ACTION_CANCEL) return true;
                 if (draggingSlider) { draggingSlider = false; return true; }
                 if (Math.abs(y - downY) > dp(14) && !keypadOpen) return true; // was a scroll
                 for (int i = hits.size() - 1; i >= 0; i--) {
@@ -969,9 +1475,24 @@ public class MainActivity extends Activity {
                     if (name != null && name.endsWith("Stick")) {
                         float[] base = stickBase.get(id);
                         float dx = e.getX(i) - base[0], dy = e.getY(i) - base[1];
-                        float max = dp(26);
+                        float max = dp(17);
                         float len = (float) Math.hypot(dx, dy);
-                        if (len > max) { dx *= max / len; dy *= max / len; }
+                        float overT = Math.max(0f, Math.min(1f, (len / max - 1f) / 0.35f));
+                        if (name.equals("LStick")) lStickOverTarget = overT;
+                        else rStickOverTarget = overT;
+                        // Deadzone setting applies: inside it, output is 0.
+                        int dz = name.equals("LStick") ? settings.deadzoneL()
+                                : settings.deadzoneR();
+                        if (len < max * dz / 100f) { dx = 0; dy = 0; len = 0; }
+                        if (len > max) { dx *= max / len; dy *= max / len; len = max; }
+                        // Stick curve setting reshapes magnitude.
+                        if (len > 0 && !settings.stickCurve().equals("Linear")) {
+                            double frac = len / max;
+                            double shaped = settings.stickCurve().equals("Fast")
+                                    ? Math.pow(frac, 0.7) : Math.pow(frac, 1.4);
+                            dx *= (float) (shaped / frac);
+                            dy *= (float) (shaped / frac);
+                        }
                         if (name.equals("LStick")) { lStickX = dx; lStickY = dy; }
                         else { rStickX = dx; rStickY = dy; }
                     }
@@ -983,8 +1504,8 @@ public class MainActivity extends Activity {
                 stickBase.remove(pid);
                 if (name != null) {
                     if (!pointerBtn.containsValue(name)) pressed.remove(name);
-                    if (name.equals("LStick")) { lStickX = 0; lStickY = 0; }
-                    if (name.equals("RStick")) { rStickX = 0; rStickY = 0; }
+                    if (name.equals("LStick")) { lStickX = 0; lStickY = 0; lStickOverTarget = 0; }
+                    if (name.equals("RStick")) { rStickX = 0; rStickY = 0; rStickOverTarget = 0; }
                     if (name.equals("PS") && act != MotionEvent.ACTION_CANCEL) {
                         showScreen(0);
                         return true;
@@ -1038,37 +1559,86 @@ public class MainActivity extends Activity {
                 invalidate();
             } else if (a.startsWith("toggle:")) {
                 String key = a.substring(7);
-                boolean cur;
-                switch (key) {
-                    case "hdr": cur = settings.hdr(); break;
-                    case "upscale": cur = settings.upscale(); break;
-                    case "framegen": cur = settings.frameGen(); break;
-                    case "haptics": cur = settings.haptics(); break;
-                    case "game_audio": cur = settings.gameAudio(); break;
-                    case "mic": cur = settings.mic(); break;
-                    case "voice_chat": cur = settings.voiceChat(); break;
-                    default: cur = false;
-                }
-                settings.put(key, !cur);
+                settings.put(key, !settings.bool(key, toggleDefault(key)));
                 invalidate();
             } else if (a.startsWith("cycle:")) {
-                String key = a.substring(6);
-                switch (key) {
-                    case "resolution": {
-                        String[] opts = {"720p", "1080p", "1440p"};
-                        settings.put(key, next(opts, settings.resolution()));
-                        break;
-                    }
-                    case "codec": {
-                        String[] opts = {"HEVC", "H.264"};
-                        settings.put(key, next(opts, settings.codec()));
-                        break;
-                    }
-                    case "fps":
-                        settings.put(key, settings.fps() == 60 ? 30 : 60);
-                        break;
-                }
+                cycleSetting(a.substring(6));
                 invalidate();
+            } else if (a.equals("open-remap")) {
+                showScreen(4);
+            } else if (a.startsWith("remap:")) {
+                String button = a.substring(6);
+                settings.put("remap_" + button, next(REMAP_TARGETS, settings.remap(button)));
+                invalidate();
+            } else if (a.equals("remap-reset")) {
+                for (String b : REMAP_BUTTONS) settings.put("remap_" + b, b);
+                invalidate();
+            } else if (a.equals("best-defaults")) {
+                settings.applyBestDefaults();
+                Toast.makeText(MainActivity.this, "Best defaults applied",
+                        Toast.LENGTH_SHORT).show();
+                invalidate();
+            } else if (a.equals("reset-defaults")) {
+                settings.resetDefaults();
+                Toast.makeText(MainActivity.this, "Settings reset to defaults",
+                        Toast.LENGTH_SHORT).show();
+                invalidate();
+            }
+        }
+
+        boolean toggleDefault(String key) {
+            switch (key) {
+                case "framegen": case "macros": case "turbo":
+                case "stats_overlay": case "recording":
+                    return false;
+                default:
+                    return true;
+            }
+        }
+
+        void cycleSetting(String key) {
+            switch (key) {
+                case "resolution":
+                    settings.put(key, next(new String[]{"720p", "1080p", "1440p"}, settings.resolution())); break;
+                case "codec":
+                    settings.put(key, next(new String[]{"HEVC", "H.264"}, settings.codec())); break;
+                case "fps":
+                    settings.put(key, settings.fps() == 60 ? 30 : 60); break;
+                case "input_rate": {
+                    int[] opts = {60, 120, 240};
+                    int cur = settings.inputRateHz(), nxt = opts[0];
+                    for (int i = 0; i < opts.length; i++)
+                        if (opts[i] == cur) nxt = opts[(i + 1) % opts.length];
+                    settings.put(key, nxt); break;
+                }
+                case "upscale_mode":
+                    settings.put(key, next(new String[]{"FSR", "Off"}, settings.upscaleMode())); break;
+                case "display_fit":
+                    settings.put(key, next(new String[]{"Fit", "Fill", "Stretch"}, settings.displayFit())); break;
+                case "congestion":
+                    settings.put(key, next(new String[]{"Delay-based", "Loss-based", "Off"}, settings.congestion())); break;
+                case "frame_pacing":
+                    settings.put(key, next(new String[]{"Lowest latency", "Smooth"}, settings.framePacing())); break;
+                case "layout":
+                    settings.put(key, next(new String[]{"DualSense", "Compact", "Mirrored"}, settings.layout())); break;
+                case "stick_curve":
+                    settings.put(key, next(new String[]{"Linear", "Smooth", "Fast"}, settings.stickCurve())); break;
+                case "gyro_mode":
+                    settings.put(key, next(new String[]{"Off", "ADS hold", "Always"}, settings.gyroMode())); break;
+                case "voice_join":
+                    settings.put(key, next(new String[]{"Muted", "Open mic"}, settings.voiceJoin())); break;
+                case "guest_permission":
+                    settings.put(key, next(new String[]{"Watch", "Control"}, settings.guestPermission())); break;
+                case "code_expiry":
+                    settings.put(key, next(new String[]{"5 min", "10 min", "30 min", "1 hour"}, settings.codeExpiry())); break;
+                case "turn_timer":
+                    settings.put(key, next(new String[]{"Off", "5 min", "10 min", "15 min"}, settings.turnTimer())); break;
+                case "clip_ring":
+                    settings.put(key, next(new String[]{"Off", "15 s", "30 s", "60 s"}, settings.clipRing())); break;
+                case "idle_kick":
+                    settings.put(key, next(new String[]{"Off", "5 min", "10 min", "30 min"}, settings.idleKick())); break;
+                case "theme":
+                    settings.put(key, next(new String[]{"Dark", "PS Blue", "Black"}, settings.theme())); break;
             }
         }
 
