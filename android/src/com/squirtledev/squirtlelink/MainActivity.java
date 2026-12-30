@@ -1243,26 +1243,22 @@ public class MainActivity extends Activity {
                         c.drawPath(petal, p);
                     }
                     p.setStrokeJoin(Paint.Join.MITER);
-                    // Little DualSense D-pad arrow: small subtle
-                    // triangle centered in the petal, pointing its
-                    // direction (user reference 2026-12-29).
+                    // Little DualSense D-pad arrow: short, wide,
+                    // filled triangle toward the outer end of the
+                    // petal, pointing its direction (2026-12-29).
                     float adx = ct.name.equals("DLeft") ? -1 : ct.name.equals("DRight") ? 1 : 0;
                     float ady = ct.name.equals("DUp") ? -1 : ct.name.equals("DDown") ? 1 : 0;
-                    float acx = ct.cx + adx * dp(5), acy = ct.cy + ady * dp(5);
-                    float as = dp(4.2f);
+                    float acx = ct.cx + adx * dp(9), acy = ct.cy + ady * dp(9);
                     Path arrow = new Path();
-                    arrow.moveTo(acx + adx * as, acy + ady * as);
-                    arrow.lineTo(acx - adx * as * 0.75f - ady * as * 0.85f,
-                            acy - ady * as * 0.75f - adx * as * 0.85f);
-                    arrow.lineTo(acx - adx * as * 0.75f + ady * as * 0.85f,
-                            acy - ady * as * 0.75f + adx * as * 0.85f);
+                    arrow.moveTo(acx + adx * dp(3.2f), acy + ady * dp(3.2f));
+                    arrow.lineTo(acx - adx * dp(2.2f) - ady * dp(3.6f),
+                            acy - ady * dp(2.2f) - adx * dp(3.6f));
+                    arrow.lineTo(acx - adx * dp(2.2f) + ady * dp(3.6f),
+                            acy - ady * dp(2.2f) + adx * dp(3.6f));
                     arrow.close();
-                    p.setStyle(Paint.Style.STROKE);
-                    p.setStrokeJoin(Paint.Join.ROUND);
-                    p.setStrokeWidth(dp(1.3f));
-                    p.setColor(Color.argb(pr ? 235 : 175, 255, 255, 255));
+                    p.setStyle(Paint.Style.FILL);
+                    p.setColor(Color.argb(pr ? 240 : 195, 255, 255, 255));
                     c.drawPath(arrow, p);
-                    p.setStrokeJoin(Paint.Join.MITER);
                     break;
                 }
                 case "LStick": case "RStick": {
