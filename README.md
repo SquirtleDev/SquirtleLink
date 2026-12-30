@@ -60,7 +60,7 @@ settings that pretend to work:
 
 ## Status
 
-v1.0.6 Android APK Chromebook-verified 2026-12-29 (real PS-app assets,
+v1.0.8 Android APK Chromebook-verified 2026-12-29 (real PS-app assets,
 full grouped settings with long-press help pills, plain translucent
 touch controls, discovery probe found the PS5 host). Streaming core
 (pairing/session/decode/input), guest broker and PS5 host app are
